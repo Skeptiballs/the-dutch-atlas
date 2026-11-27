@@ -35,6 +35,7 @@ class SourceInfo:
 
 class Source:
     info: SourceInfo
+    fetch_needs: tuple[str, ...] = ()  # sources whose processed data fetch() reads (they are fetched and processed first)
 
     @property
     def id(self) -> str:
@@ -57,6 +58,10 @@ class Source:
     def download_prefix(self, url: str, rel_path: str, prefix: str, *, header_start: str = "", force: bool = False) -> Path:
         """Header + the block of lines starting with `prefix` only (see fetch.download_prefix)."""
         return fetch.download_prefix(self.id, url, rel_path, prefix, header_start=header_start, force=force)
+
+    def download_features(self, urls: list[str], rel_path: str, **kw) -> Path:
+        """Several GeoJSON queries merged into one cached file (see fetch.download_features)."""
+        return fetch.download_features(self.id, urls, rel_path, **kw)
 
     def discard(self, rel_path: str) -> None:
         """Forget a bad cached file (and its manifest entry) so the next fetch retries it."""

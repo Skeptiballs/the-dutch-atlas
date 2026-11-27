@@ -142,9 +142,12 @@ export class Camera {
     return this.moving;
   }
 
+  // The centre stays inside the world, or inside `bounds` ({x0, y0, x1, y1} km) when set: the map extension widens
+  // it so panning reaches the offshore wind parks beyond the frame (Gemini, NOTES §12).
   clamp() {
-    this.x = Math.min(this.worldW, Math.max(0, this.x));
-    this.y = Math.min(this.worldH, Math.max(0, this.y));
+    const b = this.bounds;
+    this.x = Math.min(b ? b.x1 : this.worldW, Math.max(b ? b.x0 : 0, this.x));
+    this.y = Math.min(b ? b.y1 : this.worldH, Math.max(b ? b.y0 : 0, this.y));
   }
 
   view() {

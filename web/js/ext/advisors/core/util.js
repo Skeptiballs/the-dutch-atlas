@@ -97,13 +97,20 @@ export function pad(domain, k = 0.04, log = false) {
 
 // --- colour ----------------------------------------------------------------------------------------------------
 
+// The atlas's hand-coloured ramps (NOTES §1), light to dark so a dark value stands out on paper; the lightest stop is
+// still a wash, never the paper itself.
 export const RAMPS = {
-  // dark blue → teal → yellow (perceptually ordered; reads on the dark panels)
-  seq: ["#2c3e78", "#3d6aa0", "#3e98a8", "#5fbf8e", "#b5d65c", "#f6e05a"],
-  gold: ["#4a3416", "#7a5a22", "#b4872f", "#e0b54c", "#f6dc8a", "#fff6d6"],
-  // red ← grey → teal, for signed values (growth)
-  div: ["#c2463d", "#e08a6a", "#cfc4ae", "#7dc2b0", "#2e9c8a"],
-  heat: ["#3b1f4a", "#7a2c62", "#bb3f5a", "#e8774a", "#f6b94a", "#fbe8a6"],
+  // ochre → vermilion → madder (the Income lens)
+  seq: ["#eadba0", "#ddb85e", "#cc8a48", "#ad4a32", "#6e2a26"],
+  gold: ["#efe0a6", "#e0c46a", "#c99a3a", "#9a6a2a", "#5e3f1c"],
+  // vermilion ← parchment → verdigris, for signed values (growth)
+  div: ["#8d2f22", "#c9714f", "#e9dcc0", "#7fa08f", "#2f5a52"],
+  // the Density lens: pale madder → heath → aubergine
+  heat: ["#ead8c4", "#d4b0b4", "#b3849f", "#86577e", "#4f2f57"],
+  // the Aged 65+ lens: pale olive → green
+  green: ["#e6e8c4", "#c9d59f", "#97b27c", "#618b5e", "#2f5a40"],
+  // sea: pale to deep water
+  sea: ["#dfe6d8", "#b5cbc4", "#86a8a3", "#5b8584", "#2f5a5c"],
 };
 
 const hex2rgb = (h) => {
@@ -111,7 +118,7 @@ const hex2rgb = (h) => {
   return [n >> 16, (n >> 8) & 255, n & 255];
 };
 export function rampColor(ramp, t) {
-  if (!fin(t)) return "#7d7466";
+  if (!fin(t)) return "#c9bea4";
   t = clamp(t, 0, 1) * (ramp.length - 1);
   const i = Math.min(ramp.length - 2, Math.floor(t)), f = t - i;
   const a = hex2rgb(ramp[i]), b = hex2rgb(ramp[i + 1]);
@@ -127,21 +134,21 @@ export function withAlpha(color, a) {
 
 /** A colour scale: {type: "seq"|"div"|"cat", domain, ramp, log, categories: Map<value, color>} → fn(v) → css. */
 export function colorScale(spec) {
-  if (!spec) return () => "#d9c79a";
+  if (!spec) return () => "#d9b45a";
   if (spec.type === "cat") {
     const m = spec.categories instanceof Map ? spec.categories : new Map(Object.entries(spec.categories || {}));
-    return (v) => m.get(v) || spec.other || "#8b8070";
+    return (v) => m.get(v) || spec.other || "#c9bea4";
   }
   const ramp = spec.ramp || (spec.type === "div" ? RAMPS.div : RAMPS.seq);
   if (spec.type === "div") {
     const m = Math.max(Math.abs(spec.domain[0]), Math.abs(spec.domain[1])) || 1;
     const mid = spec.mid ?? 0;
-    return (v) => (fin(v) ? rampColor(ramp, 0.5 + (v - mid) / (2 * m)) : "#6d665a");
+    return (v) => (fin(v) ? rampColor(ramp, 0.5 + (v - mid) / (2 * m)) : "#c9bea4");
   }
   const s = scale(spec.domain, [0, 1], { log: !!spec.log, clampOut: true });
   return (v) => {
     const t = s(v);
-    return t == null ? "#6d665a" : rampColor(ramp, t);
+    return t == null ? "#c9bea4" : rampColor(ramp, t);
   };
 }
 

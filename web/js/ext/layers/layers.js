@@ -1,225 +1,183 @@
-// Static map layers for the map art, as factories over a model (model.js) and a switch state, so the app
-// (index.js) and the art gallery (web/dev/gallery.js) draw exactly the same thing.
+// The Dutch phase 4 static layers (NOTES §18) on usaciv's layer API: each is drawn into the cached map (nothing
+// animates; an idle map draws no frames), switched in the "Map" menu (or, for the wind parks, by Resources) and
+// hit-tested for the tooltip and clicks.
 //
-//   makeLayers(model, on, {tips}) → [layer, …]   on = {roads, rail, hubs, military, wonders, trade} (booleans, read live)
+//   makeLayers(model, on, {tips, app, onWonder}) → [layer, …]   on = {rail, hubs, wonders} (booleans, read live)
 //
-// z slots (render/map.js Z): roads 55 and rail 56 (above rivers and borders, under city tiles), protected land 57 and
-// restricted ground 58 (hatching on hexes), ports & airports 65, forts 66, wonders 67 (above city tiles, under the fog),
-// name plates 68 (forts and wonders laid out together, clear of city banners and City View district plaques), trade
-// routes 85 (above resources, under state names). Everything is drawn into the cached static map; nothing animates.
-import { drawRoads, drawRail, drawPort, drawAirport, drawTradeRoutes, hitRoute, ROAD_MIN_RPX } from "../../render/art/improvements.js";
-import { drawFort, drawRestricted, drawProtected, drawWonder, drawPlaque } from "../../render/art/sites.js";
-import { visibleSites, siteSize, hitSites } from "./model.js";
-import { esc } from "../../format.js";
+// z slots (render/map.js Z): railways 45 (inside the atlas base, under the rivers), stations 52, offshore wind parks
+// 55, wonders 64, ports and airports 66, then the resource badges (80) keep clear of what these placed, and the
+// canvas names (90) of their names. Hit items keep usaciv's shape {kind, data}.
+import { drawRail, drawStations, drawParks, parkAt, placeName, FONT_IT } from "../../render/art/infra.js";
+import { drawIcon } from "../../icons.js";
+import { P, clamp } from "../../render/art/paper.js";
+import { rimSpots, offTokens } from "../../render/art/cityArt.js";
 
-const inVp = (it, vp, padKm) => it.x > vp.x0 - padKm && it.x < vp.x1 + padKm && it.y > vp.y0 - padKm && it.y < vp.y1 + padKm;
-
-/** Draw a list of sites with their painter (world transform, sizes from css px). */
-function drawSites(ctx, vp, o, list, paint) {
-  const s = vp.s;
-  const pad = 90 / s;
-  for (const it of list) {
-    if (!inVp(it, vp, pad)) continue;
-    const size = siteSize(it, o.Rpx) / s;
-    if (it.dim) ctx.globalAlpha = 0.5;
-    paint(it, size);
-    ctx.globalAlpha = 1;
-  }
+// What a layer drew in its last on-screen render: [{item, x, y (km), r (css px at render scale s), s}]. Share images
+// (o.snapshot) do not overwrite it.
+function hitList() {
+  let list = [];
+  return {
+    set(o, l) { if (!o.snapshot) list = l; },
+    find(x, y, Rpx, R) {
+      const s = Rpx / R;
+      let best = null, bd = Infinity;
+      for (const h of list) {
+        const d = Math.hypot(x - h.x, y - h.y) * s, r = (h.r * s) / h.s + 2;
+        if (d <= r && d < bd) { best = h; bd = d; }
+      }
+      return best;
+    },
+  };
 }
 
-export function makeLayers(model, on, { tips = {}, app = null } = {}) {
+export function makeLayers(model, on, { tips = {}, app = null, onWonder = null } = {}) {
   const m = model;
-  // A site moved off its city tile says so under its tooltip (the numbers are always the true site's).
-  const moved = (it, html) => {
-    if (!html || !it.nudged || typeof html !== "string") return html;
-    const city = m.w.cityByCell.get(it.cell);
-    const where = city ? `${esc(city.name)}'s city hex` : "a city hex";
-    return `${html}<br><span class="muted">Drawn on the next hex so it stays visible; its true location falls in ${where}.</span>`;
-  };
   const ver = () => `v${m.version}`;
-  const grid = () => m.w.grid;
-  // While a lens colours the map, roads and rail fade so the data stays readable.
-  const lensAlpha = (o) => (o.lens ? 0.55 : 1);
+  const R = () => m.w.grid.R;
+  const showRes = () => !!app?.state?.showResources;
 
-  const roads = {
-    id: "roads", z: 55, minRpx: ROAD_MIN_RPX,
-    visible: () => !!on.roads && !!m.net,
-    sig: ver,
-    draw(ctx, vp, w, o) {
-      ctx.globalAlpha = lensAlpha(o);
-      drawRoads(ctx, m.net, vp, o);
-    },
-  };
-  const rail = {
-    id: "rail", z: 56, minRpx: ROAD_MIN_RPX,
-    visible: () => !!on.rail && !!m.net,
-    sig: ver,
-    draw(ctx, vp, w, o) {
-      ctx.globalAlpha = lensAlpha(o);
-      drawRail(ctx, m.net, vp, o);
-    },
-  };
-  const protectedLand = {
-    id: "protected", z: 57, minRpx: 3,
-    visible: () => !!on.wonders && m.parks.length > 0,
-    sig: ver,
-    draw(ctx, vp, w, o) {
-      if (o.lens) return; // a lens owns the hex colours
-      drawProtected(ctx, m.parks, vp, o);
-    },
-  };
-  const restricted = {
-    id: "restricted", z: 58, minRpx: 3,
-    visible: () => !!on.military && m.ranges.length > 0,
-    sig: ver,
-    draw(ctx, vp, w, o) {
-      drawRestricted(ctx, m.ranges, vp, o);
-    },
-    hit(x, y, Rpx) {
-      const cell = grid().cellAt(x, y);
-      if (cell < 0) return null;
-      // forts on top get their own hit first (higher z); here, the range whose hexes hold the pointer
-      for (const r of m.ranges) if (r.cells.has(cell)) return { kind: "range", data: r.range };
-      return null;
-    },
-    tooltip: (it) => tips.range?.(it.data, m) ?? null,
-  };
-  const hubs = {
-    id: "hubs", z: 65, minRpx: 10,
-    visible: () => !!on.hubs && (m.ports.length > 0 || m.airports.length > 0),
-    sig: ver,
-    list: (Rpx) => visibleSites(m, "hubs", [...m.ports, ...m.airports], Rpx),
-    draw(ctx, vp, w, o) {
-      drawSites(ctx, vp, o, hubs.list(o.Rpx), (it, size) => {
-        if (it.kind === "port") drawPort(ctx, it.x, it.y, size, { tier: it.tier, type: it.data.type });
-        else drawAirport(ctx, it.x, it.y, size, { tier: it.tier });
-      });
-    },
-    warm(ctx, vp, w, o) { hubs.draw(ctx, vp, w, o); },
-    hit: (x, y, Rpx) => hitSites(hubs.list(Rpx), x, y, Rpx, grid()),
-    tooltip: (it) => moved(it, (it.kind === "port" ? tips.port?.(it.data, m) : tips.airport?.(it.data, m)) ?? null),
-  };
-  const forts = {
-    id: "forts", z: 66, minRpx: 8,
-    visible: () => !!on.military && m.installations.length > 0,
-    sig: ver,
-    list: (Rpx) => visibleSites(m, "forts", m.installations, Rpx),
-    draw(ctx, vp, w, o) {
-      drawSites(ctx, vp, o, forts.list(o.Rpx), (it, size) => {
-        drawFort(ctx, it.fort, it.x, it.y, size, { tier: it.tier, joint: !!it.data.joint, muted: !!it.muted, coastal: it.coastal, airfield: !!it.airfield });
-      });
-    },
-    warm(ctx, vp, w, o) { forts.draw(ctx, vp, w, o); },
-    hit: (x, y, Rpx) => hitSites(forts.list(Rpx), x, y, Rpx, grid()),
-    tooltip: (it) => moved(it, tips.fort?.(it.data, m) ?? null),
-  };
-  const wonders = {
-    id: "wonders", z: 67, minRpx: 2.4,
-    visible: () => !!on.wonders && m.wonders.length > 0,
-    sig: ver,
-    list: (Rpx) => visibleSites(m, "wonders", m.wonders, Rpx),
-    draw(ctx, vp, w, o) {
-      drawSites(ctx, vp, o, wonders.list(o.Rpx), (it, size) => {
-        drawWonder(ctx, it.wkind, it.x, it.y, size, { variant: it.variant, motif: it.motif, rank: it.data.rank });
-      });
-    },
-    warm(ctx, vp, w, o) { wonders.draw(ctx, vp, w, o); },
-    hit: (x, y, Rpx) => hitSites(wonders.list(Rpx), x, y, Rpx, grid()),
-    tooltip: (it) => moved(it, tips.wonder?.(it.data, m) ?? null),
-  };
-  const trade = {
-    id: "trade", z: 85, minRpx: 2,
-    visible: () => !!on.trade && m.routes.length > 0,
-    sig: ver,
-    draw(ctx, vp, w, o) {
-      drawTradeRoutes(ctx, m.routes, vp, o);
-    },
-    hit: (x, y, Rpx) => {
-      const rt = hitRoute(m.routes, x, y, Rpx, Rpx / grid().R);
-      return rt ? { kind: "route", data: rt } : null;
-    },
-    tooltip: (it) => tips.route?.(it.data, m) ?? null,
-  };
-
-  // Name plates under the forts (major ones, close in) and wonders, laid out together in one pass (wonders first, by
-  // rank), so no two overlap; each keeps clear of where city banners stand and, in the City View, of the hexes that
-  // hold a district plaque.
-  const cvKey = () => {
-    const cv = app?.cityView;
-    const city = cv?.city;
-    if (!city) return "";
-    const mm = cv.model;
-    return `${city.id}:${(mm?.placed || []).length}:${(mm?.inCity || []).length}`;
-  };
-  const plates = {
-    id: "plates", z: 68, minRpx: 30,
-    visible: () => (!!on.wonders && m.wonders.length > 0) || (!!on.military && m.installations.length > 0),
-    sig: () => `v${m.version}|${on.wonders ? 1 : 0}${on.military ? 1 : 0}|${cvKey()}`,
-    draw(ctx, vp, w, o) {
-      const list = [];
-      if (on.wonders) list.push(...wonders.list(o.Rpx));
-      if (on.military && o.Rpx >= 60) list.push(...forts.list(o.Rpx).filter((it) => it.tier === "major"));
-      if (list.length) plaques(ctx, vp, o, list);
-    },
-  };
-
-  // Screen rects (css px) where banner plates stand: a box above each sizeable city tile. Banners are drawn over the
-  // static map every frame and depend on hover, so this is a conservative stand-in rather than their exact boxes.
-  function bannerRects(o, vp) {
-    const out = [];
-    const floor = o.Rpx < 40 ? 1e5 : o.Rpx < 70 ? 4e4 : 0;
-    const pad = 2 * m.w.grid.R;
-    for (const [cell, city] of m.w.cityByCell) {
-      if (!(city.population >= floor)) continue;
-      const x = m.w.grid.cx(cell), y = m.w.grid.cy(cell);
-      if (x < vp.x0 - pad || x > vp.x1 + pad || y < vp.y0 - pad || y > vp.y1 + pad) continue;
-      const [sx, sy] = o.toScreen(x, y);
-      const half = Math.min(110, 40 + String(city.name || "").length * 4);
-      out.push([sx - half, sy - o.Rpx * 0.75 - (o.Rpx > 24 ? 52 : 30), sx + half, sy - o.Rpx * 0.35]);
+  // City dots in view (css px), which a badge keeps clear of; the banner plates above them are left to win.
+  function cityDots(o, vp) {
+    const g = m.w.grid, out = [];
+    for (const [cell] of m.w.cityByCell) {
+      const [x, y] = o.toScreen(g.cx(cell), g.cy(cell));
+      if (x > -30 && y > -30 && x < o.cssW + 30 && y < o.cssH + 30) out.push([x, y, 5.5]);
     }
     return out;
   }
+  const discFree = (list, x, y, r, pad) => list.every(([px, py, pr]) => (px - x) ** 2 + (py - y) ** 2 > (pr + r + pad) ** 2);
+  const boxFree = (boxes, x, y, r) => boxes.every((b) => x + r < b[0] || x - r > b[2] || y + r < b[1] || y - r > b[3]);
 
-  function districtCells() {
-    const mm = app?.cityView?.city ? app.cityView.model : null;
-    const out = new Set();
-    if (!mm) return out;
-    for (const d of mm.placed || []) if (d && d.cell != null) out.add(d.cell);
-    if ((mm.inCity || []).length && mm.city?.cell != null) out.add(mm.city.cell);
-    return out;
-  }
-
-  // Name plates under the sites (screen space), skipping any that would overlap one already placed or a banner.
-  function plaques(ctx, vp, o, list) {
+  /**
+   * Place badges for `list` (sorted by prio) on their hexes: the hex centre, or beside it when that is a city hex or
+   * taken; never on another badge, a city dot or a name. On a hex with a city token (the city art, NOTES §20) the
+   * badge stands on the token's rim instead, below and beside the buildings, and its name keeps clear of the tokens.
+   * Then their names, from z `nameZ`. Returns the hit list.
+   */
+  function placeSites(ctx, vp, o, list, { size, nameZ, nameFont, skip = () => false }) {
     o.screen();
-    const busy = districtCells();
-    const placed = bannerRects(o, vp);
-    // In the City View, the open metro's hexes carry district plaques, yield chips and site labels (drawn over the
-    // map each frame), so no fort or wonder plate may stand on them: the dock lists those sites instead.
-    const mm = app?.cityView?.city ? app.cityView.model : null;
-    for (const t of mm?.tiles || []) {
-      if (t?.x == null || t?.y == null) continue;
-      const [hx, hy] = o.toScreen(t.x, t.y);
-      placed.push([hx - o.Rpx * 0.95, hy - o.Rpx, hx + o.Rpx * 0.95, hy + o.Rpx * 1.05]);
-    }
-    const scale = Math.min(1.2, 0.85 + o.Rpx / 200);
-    const g = m.w.grid;
+    const g = m.w.grid, dots = cityDots(o, vp), placed = [], tokens = o.tokens || new Map();
+    const tokenBoxes = [...tokens.values()].flat();
+    const gapPad = o.z < 1.6 ? 5 : 2; // zoomed out, badges keep a little more air between them
     for (const it of list) {
-      if (!inVp(it, vp, 0)) continue;
-      if (busy.size && (busy.has(it.drawCell) || busy.has(g.cellAt(it.x, it.y)))) continue;
-      const [sx, sy] = o.toScreen(it.x, it.y);
-      const size = siteSize(it, o.Rpx);
-      const text = it.data.short || it.data.name || "";
-      if (!text) continue;
-      const kind = it.kind === "fort" ? "fort" : it.wkind;
-      const y = sy + size * 0.42;
-      const box = drawPlaque(ctx, text, sx, y, { kind, scale, measureOnly: true });
-      if (placed.some((p) => box[0] < p[2] && p[0] < box[2] && box[1] < p[3] && p[1] < box[3])) continue;
-      placed.push(box);
-      drawPlaque(ctx, text, sx, y, { kind, scale });
+      if (o.z < it.minZ || skip(it)) continue;
+      const [cx, cy] = o.toScreen(g.cx(it.cell), g.cy(it.cell));
+      if (cx < -30 || cy < -30 || cx > o.cssW + 30 || cy > o.cssH + 30) continue;
+      const r = size(it) / 2;
+      const city = m.w.cityByCell.has(it.cell), tok = tokens.has(it.cell);
+      const d = Math.max(r + 7, 0.62 * o.Rpx);
+      const cands = tok ? rimSpots(o.Rpx, r) : (city ? [] : [[0, 0]]).concat([90, 135, 45, 180, 0, 270].map((a) => [d * Math.cos((a * Math.PI) / 180), d * Math.sin((a * Math.PI) / 180)]));
+      for (const [dx, dy] of cands) {
+        const x = cx + dx, y = cy + dy;
+        if (!discFree(o.occupied, x, y, r, gapPad) || !discFree(dots, x, y, r, 1) || !boxFree(o.boxes, x, y, r) || !boxFree(o.plates, x, y, r)) continue;
+        if (tok && !offTokens(tokens, x, y, r, it.cell)) continue;
+        const disc = [x, y, r];
+        o.occupied.push(disc);
+        placed.push({ it, x, y, r, disc, tok, lean: tok ? Math.sign(Math.round(dx)) : 0 });
+        break;
+      }
+    }
+    for (const p of placed) {
+      if (o.lens) ctx.globalAlpha = 0.85;
+      drawIcon(ctx, p.it.icon, p.x, p.y, p.r * 2, { atlas: p.it.star ? "star" : "round", bg: p.it.tint || "#efe3c3" });
+      ctx.globalAlpha = 1;
+    }
+    if (o.z >= nameZ) {
+      for (const p of placed) {
+        if (o.z < (p.it.nameZ ?? nameZ)) continue;
+        placeName(ctx, p.it.label, p.x, p.y, p.r, o, { font: nameFont, ls: 0.3, skipSelf: p.disc, color: P.inkA(0.78), avoid: p.tok ? tokenBoxes : null, lean: p.lean });
+      }
     }
     o.world();
+    return placed.map((p) => ({ item: p.it, x: vp.x0 + p.x / vp.s, y: vp.y0 + p.y / vp.s, r: p.r, s: vp.s }));
   }
 
-  return [roads, rail, protectedLand, restricted, hubs, forts, wonders, plates, trade];
+  // --- railways and stations ----------------------------------------------------------------------------------------
+  const rail = {
+    id: "rail", z: 45,
+    visible: () => !!on.rail && m.rail.length > 0,
+    sig: ver,
+    draw(ctx, vp, w, o) {
+      o.clipLand(); // inside the land; a line over a wide water passes under it like a bridge out of view
+      drawRail(ctx, m.rail, vp, o);
+    },
+  };
+  const stationHits = hitList();
+  const stations = {
+    id: "stations", z: 52,
+    visible: () => !!on.rail && m.stations.length > 0,
+    sig: ver,
+    draw(ctx, vp, w, o) {
+      o.screen();
+      stationHits.set(o, drawStations(ctx, m.stations, vp, o).map((h) => ({ ...h, s: vp.s })));
+    },
+    hit: (x, y, Rpx) => {
+      const h = stationHits.find(x, y, Rpx, R());
+      return h ? { kind: "station", data: h.item } : null;
+    },
+    tooltip: (it) => tips.station?.(it.data, m) ?? null,
+  };
+
+  // --- offshore wind parks (with the resources) ---------------------------------------------------------------------
+  const parks = {
+    id: "windparks", z: 55,
+    visible: () => showRes() && m.parks.length > 0,
+    sig: () => "p1",
+    draw(ctx, vp, w, o) {
+      o.screen();
+      drawParks(ctx, m.parks, vp, o);
+    },
+    hit: (x, y) => {
+      const p = parkAt(m.parks, x, y);
+      return p ? { kind: "park", data: p.item } : null;
+    },
+    tooltip: (it) => tips.park?.(it.data, m) ?? null,
+  };
+
+  // --- wonders ------------------------------------------------------------------------------------------------------
+  const wonderHits = hitList();
+  const econCells = () => new Set(on.wonders ? m.wonders.filter((x) => x.data.kind === "economic").map((x) => x.cell) : []);
+  const wonders = {
+    id: "wonders", z: 64,
+    visible: () => !!on.wonders && m.wonders.length > 0,
+    sig: ver,
+    draw(ctx, vp, w, o) {
+      const size = () => clamp(12 + o.Rpx * 0.6, 20, 30);
+      const list = [...m.wonders, ...m.minor].sort((a, b) => a.prio - b.prio);
+      wonderHits.set(o, placeSites(ctx, vp, o, list, {
+        size: (it) => (it.kind === "minor" ? size() * 0.72 : size()), nameZ: 2.8, nameFont: `italic 12px ${FONT_IT}`,
+      }));
+    },
+    hit: (x, y, Rpx) => {
+      const h = wonderHits.find(x, y, Rpx, R());
+      return h ? { kind: "wonder", data: h.item.data, minor: h.item.kind === "minor" } : null;
+    },
+    tooltip: (it) => tips.wonder?.(it.data, m, it.minor) ?? null,
+    click(it) {
+      if (!onWonder) return false;
+      onWonder(it.data, it.minor);
+      return true;
+    },
+  };
+
+  // --- ports and airports -------------------------------------------------------------------------------------------
+  const hubHits = hitList();
+  const hubs = {
+    id: "hubs", z: 66,
+    visible: () => !!on.hubs && m.hubs.length > 0,
+    sig: () => `${ver()}|${on.wonders ? 1 : 0}`,
+    draw(ctx, vp, w, o) {
+      const ec = econCells(); // with the wonders on, Port of Rotterdam and Schiphol are their wonder medallions
+      hubHits.set(o, placeSites(ctx, vp, o, m.hubs, {
+        size: () => clamp(9 + o.Rpx * 0.36, 13, 20), nameZ: 2.8, nameFont: `italic 11.5px ${FONT_IT}`, skip: (it) => ec.has(it.cell),
+      }));
+    },
+    hit: (x, y, Rpx) => {
+      const h = hubHits.find(x, y, Rpx, R());
+      return h ? { kind: h.item.kind, data: h.item.data } : null;
+    },
+    tooltip: (it) => (it.kind === "port" ? tips.port?.(it.data, m) : tips.airport?.(it.data, m)) ?? null,
+  };
+
+  return [rail, stations, parks, wonders, hubs];
 }

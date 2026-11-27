@@ -1,6 +1,7 @@
 // Number formatting for the advisor kit, built on web/js/format.js.
-// Formats follow lenses.json / counties.json: int | usd | pct (0..1 fraction) | float | minutes | years | km2 | text,
-// plus a few of our own: money (compact $), signed (signed %), lq (×1.23), mw, count, ratio (×4.2).
+// Formats follow lenses.json / counties.json: int | pct (0..1 fraction) | float | km2 | text, plus our own: eur (€38,500;
+// usd is usaciv's name for it), money (compact €: €89bn), signed (signed %), lq (×1.23), mw, count, ratio (×4.2),
+// m (metres against NAP).
 import { compact, dollars, int, money, pct } from "../../../format.js";
 import { fin } from "./util.js";
 
@@ -16,7 +17,7 @@ export function count3(n) {
   if (a >= 1e12) return sig(1e12, "T");
   if (a >= 1e9) return sig(1e9, "B");
   if (a >= 1e6) return sig(1e6, "M");
-  if (a >= 1e4) return sig(1e3, "K");
+  if (a >= 1e4) return sig(1e3, "k");
   return int(n);
 }
 
@@ -28,7 +29,8 @@ export function fmtValue(format, v, unit) {
   if (!fin(v)) return "–";
   switch (format) {
     case "int": case "count": return Math.abs(v) >= 1e6 ? count3(v) : int(v);
-    case "usd": return Math.abs(v) >= 1e6 ? money(v) : dollars(v);
+    case "usd": case "eur": return Math.abs(v) >= 1e6 ? money(v) : dollars(v);
+    case "m": return `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} m`;
     case "money": return money(v);
     case "pct": return pct(v);
     case "signed": return signedPct(v);
@@ -52,7 +54,7 @@ export function fmtCell(format, v, unit) {
   const a = Math.abs(v);
   switch (format) {
     case "int": case "count": return a >= 1e4 ? count3(v) : int(v);
-    case "usd": return a >= 1e4 ? `$${count3(v)}` : dollars(v);
+    case "usd": case "eur": return a >= 1e5 ? `€${count3(v)}` : dollars(v);
     case "money": return money(v);
     case "km2": return a >= 1e5 ? `${count3(v)} km²` : `${int(v)} km²`;
     case "float": return a >= 1e4 ? count3(v) : fmtValue(format, v, unit);
@@ -64,7 +66,7 @@ export function fmtCell(format, v, unit) {
 export function fmtShort(format, v) {
   if (!fin(v)) return "–";
   switch (format) {
-    case "usd": case "money": return money(v);
+    case "usd": case "eur": case "money": return Math.abs(v) >= 1e6 ? money(v) : `€${compact(v)}`;
     case "pct": return `${+(v * 100).toFixed(Math.abs(v) < 0.1 && v !== 0 ? 1 : 0)}%`;
     case "signed": return `${v > 0 ? "+" : v < 0 ? "−" : ""}${+Math.abs(v * 100).toFixed(1)}%`;
     case "lq": case "ratio": return `×${+v.toFixed(1)}`;
@@ -77,7 +79,7 @@ export function fmtShort(format, v) {
 /** Parse "1.5M", "250k", "12%", "$80K", "-3%" into a number in the field's units (pct → fraction). */
 export function parseNum(text, format) {
   if (text == null) return null;
-  let s = String(text).trim().replace(/[,$\s]/g, "").replace(/^−/, "-");
+  let s = String(text).trim().replace(/[,$€\s]/g, "").replace(/^−/, "-");
   if (!s) return null;
   let isPct = false;
   if (s.endsWith("%")) { isPct = true; s = s.slice(0, -1); }

@@ -21,6 +21,7 @@ import hashlib
 import http.client
 import itertools
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -233,6 +234,82 @@ def download_prefix(
     return _download_with(
         source_id, url, rel_path, attempt, force=force, note=f" (rows {prefix}* only)", extra=extra
     )
+
+
+def _get_json(url: str, timeout: int, headers: dict | None = None) -> dict:
+    """GET one JSON document with the same retry policy as a file download."""
+    for n in range(1, RETRIES + 1):
+        try:
+            with urllib.request.urlopen(_request(url, headers=headers), timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except BaseException as exc:
+            if n == RETRIES or not _retryable(exc):
+                raise
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+            time.sleep(BACKOFF * 2 ** (n - 1))
+    raise AssertionError("unreachable")
+
+
+def download_features(
+    source_id: str,
+    urls: list[str],
+    rel_path: str,
+    *,
+    keep: Callable[[dict], dict | None] | None = None,
+    follow_next: bool = False,
+    key: str = "id",
+    workers: int = 1,
+    force: bool = False,
+    timeout: int = 300,
+    note: str = "",
+) -> Path:
+    """Run several GeoJSON queries (OGC API Features or WFS) and cache their features as ONE file.
+
+    For services that can only be asked for a few features at a time: a few hundred bbox probes, or a list of
+    pages. Duplicate features (same `key` in the feature's properties, else its `id`) are kept once, in the order
+    of arrival, then sorted by key, so the file does not depend on timing (`workers` = parallel requests). `keep(feature)` may return a slimmer feature
+    or None to drop it. With `follow_next` each query follows the `next` link of the response until the last
+    page. The manifest records the first URL, the number of requests and `note`; sha256 and size describe the
+    combined file, so the Almanac still cites an exact file.
+    """
+    extra = {"requests": len(urls), "partial": note or f"{len(urls)} queries merged into one file"}
+
+    lock, seen = threading.Lock(), set()
+
+    def run(url: str) -> list[dict]:
+        """One query (all its pages): the features not seen before, passed through `keep`."""
+        out, nxt = [], url
+        while nxt:
+            doc = _get_json(nxt, timeout)
+            for f in doc.get("features", []):
+                ident = (f.get("properties") or {}).get(key, f.get("id"))
+                with lock:  # a big polygon answers many probes: keep one copy, drop the rest at once
+                    if ident is not None and ident in seen:
+                        continue
+                    seen.add(ident)
+                f = keep(f) if keep else f
+                if f is not None:
+                    out.append(f)
+            nxt = next((l["href"] for l in doc.get("links", []) if l.get("rel") == "next"), None) if follow_next else None
+        return out
+
+    def attempt(tmp: Path) -> tuple[str, int]:
+        seen.clear()
+        if workers > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(workers) as ex:
+                batches = list(ex.map(run, urls))
+        else:
+            batches = [run(u) for u in urls]
+        feats = [f for batch in batches for f in batch]
+        feats.sort(key=lambda f: str((f.get("properties") or {}).get(key, f.get("id"))))  # same file whatever the timing
+        blob = json.dumps({"type": "FeatureCollection", "features": feats}, separators=(",", ":")).encode()
+        tmp.write_bytes(blob)
+        return hashlib.sha256(blob).hexdigest(), len(blob)
+
+    return _download_with(source_id, urls[0], rel_path, attempt, force=force, note=f" (+{len(urls) - 1} more queries)", extra=extra)
 
 
 def discard(source_id: str, rel_path: str) -> None:

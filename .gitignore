@@ -9,3 +9,13 @@ __pycache__/
 out/
 dist/
 usaciv.zip
+
+# Netherlands fork: raw downloads used to prepare design data stay local
+docs/**/raw/
+docs/style-options/data/
+
+# Launch trailer: the rendered video stays out of git (re-render with web/dev/trailer.html)
+docs/launch/*.mp4
+
+# Launch material (trailer video, stills, cue sheet) stays out of the public repo
+docs/launch/

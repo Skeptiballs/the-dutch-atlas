@@ -1,73 +1,69 @@
-// Lens dock: a quick row (Terrain + the 3 most recent lenses), a grouped lens picker, and a rich legend with a
-// histogram of hex values whose ramp can be hovered or dragged to highlight a band of values on the map.
+// Lens dock (NOTES §7, §17): the lens bar (Terrain + the headline lenses of ui/lensStyle.js + a "Lenses" menu with every
+// lens by group), and a legend with a histogram of hex values whose ramp can be hovered or dragged to show only a band of
+// values on the map. usaciv's dock, restyled in ink and paper; the brushing is unchanged.
 import { compact, esc } from "../format.js";
-import { lensScale } from "../world.js";
-import { rampColor, parseHex } from "../color.js";
+import { lensScale, lensValueAt, lensColorAt, rampStops, lensTickStops } from "../world.js";
 import { icon, glyph } from "./icon.js";
+import { HEADLINE } from "./lensStyle.js";
 
-export { glyph };
+export { glyph, lensValueAt };
 
+const MINUS = "−";
+const signed = (s) => s.replace(/^-/, MINUS);
 // Whole numbers read as integers, but a real fractional value under 10 keeps 1–2 significant digits so a sparse
 // cell (0.34 people/km²) never shows as "0".
 const intish = (v) =>
   Number.isInteger(v) || Math.abs(v) >= 10 ? compact(v) : Math.abs(v) < 1 ? String(+v.toPrecision(1)) : v.toFixed(1);
+// A unit after the number unless it is a long phrase (the legend prints it once instead) or names the currency.
+const unitAfter = (lens) => (lens.unit && !/€|\$|%/.test(lens.unit) ? " " + lens.unit : "");
 
+/** A lens value with its unit, for the tooltip and the panels: "€31.2k", "38%", "−2 m vs NAP", "no data". */
 export function formatLensValue(lens, v) {
   if (v == null || !Number.isFinite(v)) return "no data";
+  // a euro figure (format "eur", or a unit that starts with €: "€ per inhabitant per year") reads €31.2k
+  if (lens.format === "eur" || (lens.format !== "pct" && /^\s*€/.test(lens.unit || ""))) return signed((v < 0 ? "-" : "") + "€" + compact(Math.abs(v)));
   switch (lens.format) {
     case "category": return lens.categories?.[Math.round(v)]?.name ?? "no data";
     case "usd": return "$" + compact(v);
-    case "pct": return (v * 100).toFixed(v < 0.1 ? 1 : 0) + "%";
-    case "int": return intish(v) + (lens.unit?.startsWith("people") ? " /km²" : lens.unit ? " " + lens.unit : "");
+    case "pct": return (v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0) + "%";
+    case "int": return signed(intish(v)) + (lens.unit?.startsWith("people") ? " /km²" : unitAfter(lens));
     case "minutes": return v.toFixed(0) + " min";
     case "years": return v.toFixed(1) + " yrs";
-    case "float": return (v < 10 ? v.toFixed(1) : compact(v)) + (lens.unit ? " " + lens.unit : "");
+    case "km": return (v < 10 ? v.toFixed(1) : compact(v)) + " km";
+    case "float": return signed(Math.abs(v) < 10 ? v.toFixed(1) : compact(v)) + unitAfter(lens);
   }
   if (lens.unit?.includes("$")) return "$" + compact(v);
-  return (v < 10 ? v.toFixed(1) : compact(v)) + (lens.unit?.startsWith("people") ? " /km²" : "");
+  if (lens.unit?.includes("€")) return "€" + compact(v);
+  return signed(Math.abs(v) < 10 ? v.toFixed(1) : compact(v)) + unitAfter(lens);
 }
 
 // A legend tick: the number alone (a long unit such as "adherents per 100 residents" is printed once on the legend's
 // unit line instead, so five ticks never overprint), "0" rather than "≤ 0.0" when the scale starts at zero, and
 // ≤ / ≥ on the ends because the ramp clamps values beyond its domain.
-export function formatLensTick(lens, t, k = -1) {
+export function formatLensTick(lens, t, k = -1, last = 4) {
   const raw = lensValueAt(lens, t);
   const v = lens.format === "int" && Number.isFinite(raw) ? Math.round(raw) : raw; // a count never reads "4.5"
   const short = (lens.format === "int" || lens.format === "float") && lens.unit && lens.unit.length > 4
-    && !(lens.format === "int" && lens.unit.startsWith("people")) ? { ...lens, unit: null } : lens;
+    && !(lens.format === "int" && lens.unit.startsWith("people")) && !/^\s*€/.test(lens.unit) ? { ...lens, unit: null } : lens;
   let s = formatLensValue(short, v);
   const zero = Number.isFinite(v) && Math.abs(v) < 1e-9;
-  if (zero) s = s.replace(/^(\$?)0\.0+(?!\d)/, (_, d) => d + "0");
+  if (zero) s = s.replace(/^([€$]?)[−-]?0\.0+(?!\d)/, (_, d) => d + "0");
   if (k === 0 && !zero) s = "≤ " + s;
-  else if (k === 4) s = "≥ " + s;
+  else if (k === last) s = "≥ " + s;
   return s;
 }
 
-// Value at position t (0..1) along the lens ramp: the inverse of world.js lensScale().
-export function lensValueAt(lens, t) {
-  const [d0, d1] = lens.domain;
-  if (lens.scale === "log") return Math.exp(Math.log(d0) + t * (Math.log(d1) - Math.log(d0)));
-  return d0 + t * (d1 - d0);
+/** CSS gradient stops for a lens ramp: smooth, hard-edged blocks for a categorical lens, a hard edge where it splits. */
+export function rampCss(l) {
+  if (l.format === "category") return l.ramp.map((c, k, a) => `${esc(c)} ${(k / a.length) * 100}% ${((k + 1) / a.length) * 100}%`).join(",");
+  return rampStops(l).map((s) => `${esc(s.c)} ${(s.at * 100).toFixed(2)}%`).join(",");
 }
 
-const TERRAIN = { id: null, icon: "terrain", emoji: "🗺️", name: "Terrain" };
-const RECENT_KEY = "civusa.recentLenses";
-const DEFAULT_RECENT = ["density", "income", "bachelors"];
+const TERRAIN = { id: null, icon: "terrain", emoji: "", name: "Terrain", short: "Terrain" };
 const BINS = 40;
 const HOVER_HALF = 0.08; // half-width of the hover band, in ramp units
 const QUANT = 80; // band edges snap to 1/80 of the ramp so tiny mouse moves don't re-render the map
-
-const loadRecent = () => {
-  try {
-    const v = JSON.parse(localStorage.getItem(RECENT_KEY) || "null");
-    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : null;
-  } catch {
-    return null;
-  }
-};
-const saveRecent = (ids) => {
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(ids)); } catch { /* private mode: fine */ }
-};
+const shortName = (l) => l.short || l.name;
 
 /**
  * opts: {lenses (lenses.json), sources (sources.json list), w (prepared world), onPick(lens|null), onBand(band|null)}
@@ -83,28 +79,26 @@ export function initLensDock(opts) {
   const legend = document.getElementById("legend");
   let active = null;
   let band = null;
-  let recent = (loadRecent() || DEFAULT_RECENT).filter((id) => byId.has(id));
-  for (const l of lenses) if (recent.length < 3 && !recent.includes(l.id)) recent.push(l.id);
-  recent = recent.slice(0, 3);
+  // The headline lenses have their own buttons (ui/lensStyle.js); if some are missing from the data, the first other
+  // lenses fill up to four.
+  const headline = HEADLINE.filter((id) => byId.has(id));
+  for (const l of lenses) if (headline.length < Math.min(4, HEADLINE.length) && !headline.includes(l.id)) headline.push(l.id);
   let restoreFocus = null;
   const histCache = new Map();
 
-  // ---- quick row + picker -------------------------------------------------------------------------------------
-  // CSS gradient stops: a smooth ramp, or hard-edged blocks for a categorical lens.
-  const rampStops = (l) => (l.format === "category"
-    ? l.ramp.map((c, k, a) => `${esc(c)} ${(k / a.length) * 100}% ${((k + 1) / a.length) * 100}%`).join(",")
-    : l.ramp.map(esc).join(","));
+  // ---- lens bar + menu ------------------------------------------------------------------------------------------
   const isActive = (l) => (l.id ?? null) === (active?.id ?? null);
   const quickBtn = (l) =>
     `<button class="lens-btn ${isActive(l) ? "active" : ""}" data-id="${esc(l.id ?? "")}" aria-pressed="${isActive(l)}"
-      title="${esc(l.name)}${l.id ? " lens" : " (no lens)"}">${glyph(l, 15)}<span>${esc(l.name)}</span></button>`;
+      title="${esc(l.id ? `${l.name} lens` : "Terrain: the atlas, no lens")}"><span>${esc(shortName(l))}</span></button>`;
 
   function renderQuick() {
-    const row = [TERRAIN, ...recent.map((id) => byId.get(id)).filter(Boolean)];
+    const row = [TERRAIN, ...headline.map((id) => byId.get(id)).filter(Boolean)];
     quick.innerHTML = row.map(quickBtn).join("");
-    const inRow = !active || recent.includes(active.id);
+    const inRow = !active || headline.includes(active.id);
     moreBtn.classList.toggle("active", !inRow);
-    moreBtn.innerHTML = `${icon("layers", "▤", { size: 15 })}<span>${inRow ? "Lenses" : esc(active.name)}</span><span class="caret" aria-hidden="true">▾</span>`;
+    moreBtn.setAttribute("aria-pressed", String(!inRow));
+    moreBtn.innerHTML = `<span>${inRow ? "Lenses" : esc(shortName(active))}</span><span class="caret" aria-hidden="true">▾</span>`;
     moreBtn.title = "All lenses (L cycles)";
     moreBtn.hidden = !lenses.length;
   }
@@ -113,38 +107,32 @@ export function initLensDock(opts) {
     const groups = [...(lensFile?.groups || [])];
     const known = new Set(groups.map((g) => g.id));
     if (lenses.some((l) => !known.has(l.group))) groups.push({ id: "__other", name: "Other" });
-    const tile = (l) => `<button class="lp-tile ${isActive(l) ? "active" : ""}" data-id="${esc(l.id ?? "")}" aria-pressed="${isActive(l)}"
+    const row = (l) => `<button class="lp-tile ${isActive(l) ? "active" : ""}" data-id="${esc(l.id ?? "")}" aria-pressed="${isActive(l)}"
         title="${esc(l.description || l.name)}">
-        <span class="lp-ic">${glyph(l, 20)}</span><span class="lp-nm">${esc(l.name)}</span>
-        ${l.ramp ? `<i class="lp-ramp" style="background:linear-gradient(90deg, ${rampStops(l)})"></i>` : `<i class="lp-ramp terrain"></i>`}
+        <i class="lp-ramp" style="background:linear-gradient(90deg, ${rampCss(l)})" aria-hidden="true"></i><span class="lp-nm">${esc(l.name)}</span>
       </button>`;
-    const sec = (g, items) => !items.length ? "" : `<section class="lp-group"><h4>${icon(g.icon || `g-${g.id}`, "", { size: 14 })}${esc(g.name)}</h4>
-        <div class="lp-tiles">${items.map(tile).join("")}</div></section>`;
-    picker.innerHTML = `<div class="lp-head"><span>Choose a lens</span><button class="icon-btn lp-close" aria-label="Close lens picker">${icon("close", "✕", { size: 12 })}</button></div>
+    const sec = (g, items) => !items.length ? "" : `<section class="lp-group"><h4>${esc(g.name)}</h4>
+        <div class="lp-tiles">${items.map(row).join("")}</div></section>`;
+    picker.innerHTML = `<div class="lp-head"><span>Lenses</span>
+      <button class="icon-btn lp-close" aria-label="Close the lens menu">${icon("close", "✕", { size: 11 })}</button></div>
       <div class="lp-body">
-      ${sec({ id: "base", name: "Base map", icon: "terrain" }, [TERRAIN])}
       ${groups.map((g) => sec(g, lenses.filter((l) => (g.id === "__other" ? !known.has(l.group) : l.group === g.id)))).join("")}
       </div>`;
   }
 
-  function pick(id, fromPicker) {
-    const lens = id ? byId.get(id) || null : null;
-    if (lens && fromPicker && !recent.includes(lens.id)) {
-      recent = [lens.id, ...recent].slice(0, 3);
-      saveRecent(recent);
-    }
-    opts.onPick(lens);
+  function pick(id) {
+    opts.onPick(id ? byId.get(id) || null : null);
   }
 
   quick.onclick = (e) => {
     const b = e.target.closest("button[data-id]");
-    if (b) pick(b.dataset.id, false);
+    if (b) pick(b.dataset.id);
   };
   picker.onclick = (e) => {
     if (e.target.closest(".lp-close")) return closePicker();
     const b = e.target.closest("button[data-id]");
     if (!b) return;
-    pick(b.dataset.id, true);
+    pick(b.dataset.id);
     closePicker();
   };
   moreBtn.onclick = () => (picker.hidden ? openPicker() : closePicker());
@@ -185,26 +173,41 @@ export function initLensDock(opts) {
     const counts = new Array(BINS).fill(0);
     const t = lensScale(lens);
     const owner = w.raw.owner;
-    let n = 0;
-    for (let i = 0; i < lens.values.length; i++) {
-      const v = lens.values[i];
-      if (v == null || owner[i] < 0) continue;
-      const tv = t(v);
-      if (!Number.isFinite(tv)) continue;
+    let n = 0, none = 0;
+    for (let i = 0; i < owner.length; i++) {
+      if (owner[i] < 0) continue;
+      const v = lens.values?.[i];
+      const tv = v == null || !Number.isFinite(v) ? NaN : t(v);
+      if (!Number.isFinite(tv)) { none++; continue; }
       counts[Math.max(0, Math.min(BINS - 1, Math.floor(tv * BINS)))]++;
       n++;
     }
-    const h = { counts, n, max: Math.max(1, ...counts) };
+    const h = { counts, n, none, max: Math.max(1, ...counts) };
     histCache.set(lens.id, h);
     return h;
   }
 
+  // "CBS 85984NED, 2024 · CC BY 4.0": the publisher's short name, the lens's table and period, the licence. The full
+  // title is the tooltip; the Almanac has the rest.
+  const shortPub = (p) => {
+    if (!p) return "";
+    const m = p.match(/\(([A-Z]{2,})\b/);
+    if (m) return m[1];
+    if (/^Centraal Bureau voor de Statistiek/.test(p)) return "CBS";
+    return p.split(",")[0].trim();
+  };
   function sourceLine(lens) {
     const src = sources.find((s) => s.id === lens.source);
-    const name = src ? src.publisher && src.title.length > 44 ? src.publisher : src.title : lens.source;
-    const vintage = src?.vintage || lensFile?.vintage || "";
-    return [name, vintage].filter(Boolean).map(esc).join(" · ");
+    if (!src) return esc(lens.source || "");
+    const pub = shortPub(src.publisher);
+    const table = lens.table ? (pub && !String(lens.table).includes(pub) ? `${pub} ${lens.table}` : String(lens.table)) : pub || src.title;
+    const period = lens.period && lens.period !== "current" && !String(table).includes(String(lens.period)) ? `, ${String(lens.period).replace(/-/g, "–")}` : "";
+    return [table + period, src.license].filter(Boolean).map(esc).join(" · ");
   }
+  const sourceTitle = (lens) => {
+    const src = sources.find((s) => s.id === lens.source);
+    return src ? [src.title, src.publisher].filter(Boolean).join(", ") : "";
+  };
 
   // Categorical lenses (format "category"): values are indices into lens.categories, whose colours are the ramp
   // stops (domain [0, n-1], linear), so world.js colours them exactly. The legend is a row of swatches; clicking
@@ -231,6 +234,15 @@ export function initLensDock(opts) {
     return counts;
   };
   const noteHtml = (l) => (l.note ? `<div class="lg-note">${esc(l.note)}</div>` : "");
+  // Title, the unit in italic and which way is better; the description is the title's tooltip.
+  const headHtml = (l) => {
+    const hib = l.higher_is === "good" ? "higher is better" : l.higher_is === "bad" ? "higher is worse" : "";
+    const sub = [l.format === "category" ? "" : l.unit, hib].filter(Boolean).map(esc).join(" · ");
+    return `<div class="lg-head"><span class="title" title="${esc(l.description || "")}">${esc(l.name)}</span>
+        <button class="icon-btn lg-more" aria-expanded="${legendExpanded}" aria-label="Show the full legend" title="Details">${legendExpanded ? "−" : "+"}</button>
+        <button class="icon-btn lg-close" aria-label="Turn the lens off (back to terrain)" title="Back to terrain">${icon("close", "✕", { size: 10 })}</button></div>
+      ${sub ? `<div class="lg-sub">${sub}</div>` : ""}`;
+  };
 
   function renderCategoricalLegend(l) {
     const counts = catCounts(l);
@@ -238,13 +250,10 @@ export function initLensDock(opts) {
         title="${esc(c.description || c.name)} (${counts[k]} hexes)"><i style="background:${esc(c.color || l.ramp[k] || "#888")}"></i><span>${esc(c.name)}</span></button>`).join("");
     legend.hidden = false;
     legend.innerHTML = `
-      <div class="lg-head"><span class="lg-ic">${glyph(l, 18)}</span><span class="title">${esc(l.name)}</span>
-        <button class="icon-btn lg-more" aria-expanded="${legendExpanded}" aria-label="Show the full legend" title="Details">${legendExpanded ? "−" : "+"}</button>
-        <button class="icon-btn lg-close" aria-label="Turn the lens off (back to terrain)" title="Back to terrain">${icon("close", "✕", { size: 11 })}</button></div>
-      <div class="desc">${esc(l.description || l.unit || "")}</div>
+      ${headHtml(l)}
       ${noteHtml(l)}
       <div class="lg-cats" role="group" aria-label="${esc(l.name)} categories: click one to show only it">${sw}</div>
-      <div class="lg-meta"><span class="src">${sourceLine(l)}</span></div>
+      <div class="lg-meta"><span class="src" title="${esc(sourceTitle(l))}">${sourceLine(l)}</span></div>
       <div class="lg-hint" aria-live="polite">Click a category to show only it</div>`;
     legend.querySelector(".lg-close").onclick = () => opts.onPick(null);
     legend.classList.toggle("expanded", legendExpanded);
@@ -286,26 +295,26 @@ export function initLensDock(opts) {
     }
     const l = active;
     if (isCategorical(l)) return renderCategoricalLegend(l);
-    const ticks = [0, 0.25, 0.5, 0.75, 1]
-      .map((t, k) => `<span style="left:${t * 100}%;transform:translateX(-${t * 100}%)">${esc(formatLensTick(l, t, k))}</span>`)
+    // ticks under each colour stop of a lens with value stops (Height: −4, −2, −1, 0, 20, 40, 60 m), else five evenly
+    const vs = lensTickStops(l);
+    const at = vs ? vs.map((_, k) => k / (vs.length - 1)) : [0, 0.25, 0.5, 0.75, 1];
+    const ticks = at
+      .map((t, k) => `<span style="left:${t * 100}%;transform:translateX(-${t * 100}%)">${esc(formatLensTick(l, t, k, at.length - 1))}</span>`)
       .join("");
-    const hib = l.higher_is === "good" ? `<span class="hib good">▲ Higher is better</span>`
-      : l.higher_is === "bad" ? `<span class="hib bad">▲ Higher is worse</span>` : "";
+    const none = histogram(l).none;
     legend.hidden = false;
     legend.innerHTML = `
-      <div class="lg-head"><span class="lg-ic">${glyph(l, 18)}</span><span class="title">${esc(l.name)}</span>
-        <button class="icon-btn lg-more" aria-expanded="${legendExpanded}" aria-label="Show the full legend" title="Details">${legendExpanded ? "−" : "+"}</button>
-        <button class="icon-btn lg-close" aria-label="Turn the lens off (back to terrain)" title="Back to terrain">${icon("close", "✕", { size: 11 })}</button></div>
-      <div class="desc">${esc(l.description || l.unit || "")}</div>
+      ${headHtml(l)}
       ${noteHtml(l)}
-      <div class="lg-scale" role="slider" tabindex="0" aria-label="Highlight a range of ${esc(l.name)} values. Hover or drag; arrow keys move the highlight, Escape clears it."
+      <div class="lg-scale" role="slider" tabindex="0" aria-label="Show only a range of ${esc(l.name)} values. Hover or drag; arrow keys move the range, Escape clears it."
         aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
         <canvas class="lg-hist" aria-hidden="true"></canvas>
-        <div class="ramp" style="background:linear-gradient(90deg, ${l.ramp.map(esc).join(",")})"><div class="band-mark" hidden></div></div>
+        <div class="ramp" style="background:linear-gradient(90deg, ${rampCss(l)})"><div class="band-mark" hidden></div></div>
       </div>
       <div class="ticks">${ticks}</div>
       ${l.unit ? `<div class="lg-unit">${esc(l.unit)}</div>` : ""}
-      <div class="lg-meta">${hib}<span class="src">${l.unit ? esc(l.unit) + " · " : ""}${sourceLine(l)}</span></div>
+      ${none ? `<div class="lg-none" title="${none} of the Dutch hexes have no figure"><i aria-hidden="true"></i>no data</div>` : ""}
+      <div class="lg-meta"><span class="src" title="${esc(sourceTitle(l))}">${sourceLine(l)}</span></div>
       <div class="lg-hint" aria-live="polite">Hover or drag the scale to show only that range</div>`;
     legend.querySelector(".lg-close").onclick = () => opts.onPick(null);
     legend.classList.toggle("expanded", legendExpanded);
@@ -330,20 +339,26 @@ export function initLensDock(opts) {
     if (!active.ramp) return;
     ctx.clearRect(0, 0, cssW, cssH);
     const h = histogram(active);
-    const stops = active.ramp.map(parseHex);
     const bw = cssW / BINS;
+    // bars in their ramp colour with an ink edge, like hand-coloured blocks; out of the band they fade to the paper
     for (let b = 0; b < BINS; b++) {
       const c = h.counts[b];
       if (!c) continue;
       const tc = (b + 0.5) / BINS;
       const hh = Math.max(1.5, Math.sqrt(c / h.max) * (cssH - 2));
       const inBand = !band || (tc >= band[0] && tc <= band[1]);
-      const [r, g, bl] = rampColor(stops, tc);
-      ctx.fillStyle = `rgba(${r | 0},${g | 0},${bl | 0},${inBand ? 1 : 0.22})`;
-      ctx.fillRect(b * bw + 0.5, cssH - hh, Math.max(1, bw - 1), hh);
+      const [r, g, bl] = lensColorAt(active, tc);
+      const x = b * bw + 0.5, wb = Math.max(1, bw - 1);
+      ctx.globalAlpha = inBand ? 1 : 0.25;
+      ctx.fillStyle = `rgb(${r | 0},${g | 0},${bl | 0})`;
+      ctx.fillRect(x, cssH - hh, wb, hh);
+      ctx.strokeStyle = "rgba(59,43,28,.55)";
+      ctx.lineWidth = 0.6;
+      ctx.strokeRect(x + 0.3, cssH - hh + 0.3, wb - 0.6, hh - 0.3);
     }
-    ctx.fillStyle = "rgba(201,164,92,.45)";
-    ctx.fillRect(0, cssH - 1, cssW, 1);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "rgba(59,43,28,.7)";
+    ctx.fillRect(0, cssH - 0.8, cssW, 0.8);
   }
 
   function showBand() {
@@ -453,12 +468,9 @@ export function initLensDock(opts) {
       renderLegend();
       showBand();
     },
-    remember(id) {
-      if (!byId.has(id) || recent.includes(id)) return;
-      recent = [id, ...recent].slice(0, 3);
-      saveRecent(recent);
-      renderQuick();
-    },
+    // usaciv kept the three most recent lenses on the bar; here the bar holds fixed headline lenses (a lens from the
+    // menu shows on the menu button instead), so there is nothing to remember. Kept for the extension API.
+    remember() {},
     openPicker,
     closePicker,
     clearBand() { setBand(null); },

@@ -2,8 +2,12 @@
 // `app` is the API object built in main.js (also window.__app). A missing folder is fine: it is reported with
 // console.info and skipped, so an extension can be left out without breaking the app. A failing install() is logged
 // as an error and does not stop the others. Modules are fetched in parallel and installed in list order.
-// layers/: static map layers (roads, rail, ports, forts, wonders, trade routes) and their toggles.
-const MODULES = ["./cityView/index.js", "./advisors/index.js", "./layers/index.js"];
+// layers/: static map layers (roads, rail, ports, wonders, trade routes) and their toggles.
+// Phase 1 (the Netherlands): all three extensions were switched off, being built on US data (metros, counties, ACS,
+// DoD ... ) that this build does not have; they come back, rewritten for the Dutch data, in their own phases.
+// Phase 4: layers/ is back, rewritten for the Dutch rail, wind parks, ports, airports and wonders (NOTES §18).
+// Phase 5: cityView/ and advisors/ are back, rewritten for the 40 cities, the gemeenten and the provinces (NOTES §19).
+const MODULES = ["./layers/index.js", "./cityView/index.js", "./advisors/index.js"];
 
 export async function installExtensions(app, list = MODULES) {
   const loads = list.map((spec) => import(spec).then((m) => ({ m }), (err) => ({ err })));

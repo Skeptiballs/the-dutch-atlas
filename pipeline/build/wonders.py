@@ -1,397 +1,309 @@
-"""Wonders: national parks, great research universities and a few iconic landmarks, each picked by a published rule.
+"""wonders.json: the heritage, nature, knowledge and engineering wonders of the Netherlands, each picked by a published rule.
 
-* national_park: the most-visited National Parks in the lower 48 (NPS recreation visits, latest complete year).
-* park_unit: the most-visited other park units, leaving out linear units (parkways, trails, rivers) whose counts are
-  mostly through-traffic, and merging the National Mall memorials (which each count the same visitors).
-* research_university: the R1 universities with the most R&D spending (NSF HERD), at most two per metro.
-* landmark: a short hand-picked list of National Historic Landmarks and NPS sites, marked curated.
-
-Writes web/data/wonders.json (loaded eagerly; a few tens of kB).
+* unesco: all 12 UNESCO World Heritage properties in the European Netherlands (RCE boundaries). A multi-part property gets one representative
+  hex (the centroid of its largest part) plus `extra_cells` (the centroids of its other biggest parts).
+* national_park: all 22 national parks (RVO / PDOK boundaries), at the hex of the centroid of the park.
+* research_university: the 14 WO universities; the 5 with the most enrolled students (DUO, 1 October 2025) are wonders, the other nine are
+  `minor_sites`, ranked the same way (the Open Universiteit has no figure in the DUO file and is listed last).
+* delta_works: the North Sea Protection Works that the American Society of Civil Engineers put on its 1994 list of Seven Wonders of the
+  Modern World: Afsluitdijk (Zuiderzee Works) and the Delta Works barriers and dams (positions from Wikidata, CC0).
+* economic: the largest sea port by tonnage (Rotterdam) and the busiest airport by passengers (Schiphol).
+* windmill: Zaanse Schans, curated, in a hex with at least 10 existing windmills. Kinderdijk-Elshout is a UNESCO property and counts there.
+No military sites (decision D10). Unknown values are null.
 """
 
 from __future__ import annotations
 
 import json
-from collections import Counter
+import re
+from collections import defaultdict
 from pathlib import Path
 
-from ..core.geo import Shape
-from ..core.store import load_interim, load_interim_payload, write_web
-from .military import Locator, _is_num, _load
+from ..core.geo import multipolygon_centroid, ring_area
+from ..core.store import load_interim, write_web
+from . import sites as S
 
-REQUIRES = ["_world", "nps_boundaries", "nps_visits", "ipeds", "herd", "nhl_landmarks", "census_boundaries",
-            "cbsa_delineation", "cities.json"]
+REQUIRES = ["_world", "cbs_gebieden", "rce_werelderfgoed", "rvo_nationale_parken", "duo_wo", "wikidata_locaties", "rce_molens", "infrastructure.json",
+            "cities.json"]
 PRODUCES = ["wonders.json"]
 
-N_PARKS, N_UNITS, N_UNIVERSITIES, PER_METRO = 15, 5, 20, 2
-LINEAR = {"Parkway", "National Scenic Trail", "National Trails System", "National Wild & Scenic River",
-          "National River", "National Recreational River", "National Scenic River"}
-MALL = {"LINC": "Lincoln Memorial", "VIVE": "Vietnam Veterans Memorial", "WWII": "World War II Memorial",
-        "KOWA": "Korean War Veterans Memorial", "MLKM": "Martin Luther King, Jr. Memorial",
-        "FDRM": "Franklin Delano Roosevelt Memorial", "JEFM": "Thomas Jefferson Memorial",
-        "WAMO": "Washington Monument"}
+N_UNIVERSITY_WONDERS = 5
+EXTRA_PARTS = 12  # a multi-part UNESCO property lists the cells of at most this many parts besides its main one
+MIN_PART_KM2 = 0.05
+MILL_SITE_MIN = 10  # a windmill site must sit in a hex with at least this many existing windmills
 
-# Curated landmarks, in no order of importance: (source, key, display name). At most one per metro, spread across
-# regions and themes (founding, frontier, Native nations, engineering, space, culture).
-LANDMARKS = [
-    ("nps", "STLI", "Statue of Liberty"),
-    ("nps", "INDE", "Independence Hall"),
-    ("nps", "MORU", "Mount Rushmore"),
-    ("nps", "WRBR", "Wright Brothers National Memorial"),
-    ("nps", "GOSP", "Golden Spike"),  # not Hoover Dam: Lake Mead NRA (a park-unit wonder) already holds it
-    ("nhl", "66000808", "The Alamo"),
-    ("nhl", "66000899", "Cahokia Mounds"),
-    ("nhl", "66000496", "Taos Pueblo"),
-    ("nhl", "84003872", "Cape Canaveral launch complexes"),
-    ("nhl", "66000377", "French Quarter (Vieux Carré)"),
-    ("nhl", "66000826", "Monticello"),
-    ("nhl", "87002652", "Wrigley Field"),
+UNIVERSITIES = {  # wikidata_locaties key -> (DUO institution name, short name)
+    "uva": ("Universiteit van Amsterdam", "University of Amsterdam"), "vu": ("Vrije Universiteit Amsterdam", "Vrije Universiteit Amsterdam"),
+    "uu": ("Universiteit Utrecht", "Utrecht University"), "leiden": ("Universiteit Leiden", "Leiden University"),
+    "rug": ("Rijksuniversiteit Groningen", "University of Groningen"), "eur": ("Erasmus Universiteit Rotterdam", "Erasmus University Rotterdam"),
+    "tud": ("Technische Universiteit Delft", "Delft University of Technology"), "ru": ("Radboud Universiteit Nijmegen", "Radboud University"),
+    "um": ("Universiteit Maastricht", "Maastricht University"), "tiu": ("Tilburg University", "Tilburg University"),
+    "tue": ("Technische Universiteit Eindhoven", "Eindhoven University of Technology"), "wur": ("Wageningen University", "Wageningen University & Research"),
+    "ut": ("Universiteit Twente", "University of Twente"), "ou": (None, "Open Universiteit"),
+}
+WORKS = [  # key, name, what
+    ("afsluitdijk", "Afsluitdijk", "The 32 km closure dam of the Zuiderzee Works (1932) between North Holland and Friesland."),
+    ("oosterschelde", "Oosterscheldekering", "The Eastern Scheldt storm-surge barrier (1986), the largest of the Delta Works."),
+    ("maeslant", "Maeslantkering", "The movable storm-surge barrier in the Nieuwe Waterweg (1997), closing Rotterdam off from the sea."),
+    ("haringvliet", "Haringvlietdam", "The Haringvliet dam with its discharge sluices (1971), part of the Delta Works."),
+    ("brouwersdam", "Brouwersdam", "The dam across the Brouwershavense Gat (1971) that made the Grevelingenmeer."),
+    ("hartelkering", "Hartelkering", "The storm-surge barrier in the Hartelkanaal (1997), the sister of the Maeslantkering."),
 ]
-
-# NHL designation years the NHL GIS layer leaves blank, filled by hand: key → (year, note shown with it).
-DESIGNATED_FILL = {
-    "87002652": (2020, "Designation year filled in by this project: the NHL GIS layer leaves it blank; Wrigley Field "
-                       "was designated a National Historic Landmark in 2020."),
-}
-
-# What a park unit is, for its art and label: National Parks and other natural units are 'natural'; recreation areas
-# 'recreation'; seashores and lakeshores 'coastal'; memorials, historic sites and city monuments 'monument'.
-UNIT_KIND = {"National Recreation Area": "recreation", "National Seashore": "coastal", "National Lakeshore": "coastal",
-             "National Memorial": "monument", "National Historical Park": "monument", "National Historic Site": "monument",
-             "National Battlefield": "monument", "National Military Park": "monument"}
-KIND_OVERRIDE = {"JEFF": "monument", "MALL": "monument"}  # the Gateway Arch is a National Park, but a monument
-PARK_KINDS = ["natural", "recreation", "coastal", "monument"]
-
-# Where the publisher's state is not the one a reader expects: (state, county GEOID, why).
-PLACE_OVERRIDE = {
-    "nps-STLI": ("NY", "36061", "Liberty Island is an exclave of New York County inside New Jersey waters"),
-}
+FORBIDDEN_SCAN = ("name", "description")
 
 
-def park_kind(code: str, unit_type: str | None) -> str:
-    return KIND_OVERRIDE.get(code) or UNIT_KIND.get(unit_type or "", "natural")
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
-# Short labels for the map (everything else: the IPEDS name without its campus suffix).
-SHORT = {
-    "110662": "UCLA", "110699": "UCSF", "110635": "UC Berkeley", "162928": "Johns Hopkins", "166683": "MIT", "139755": "Georgia Tech", "199120": "UNC Chapel Hill",
-    "179867": "WashU", "193900": "NYU", "190150": "Columbia", "215062": "Penn", "170976": "Michigan",
-    "240444": "UW–Madison", "236948": "Univ. of Washington", "204796": "Ohio State", "163286": "UMD College Park",
-    "228723": "Texas A&M", "221999": "Vanderbilt", "215293": "Pitt", "174066": "Minnesota", "228778": "UT Austin",
-    "214777": "Penn State", "123961": "USC", "134130": "Florida", "139658": "Emory", "147767": "Northwestern",
-    "243744": "Stanford", "130794": "Yale", "190415": "Cornell", "198419": "Duke", "166027": "Harvard",
-}
-UC = "University of California-"
+def _polygon_area(poly: list) -> float:
+    return abs(ring_area(poly[0])) - sum(abs(ring_area(h)) for h in poly[1:])
 
 
-def _short_univ(uid: str, name: str) -> str:
-    if uid in SHORT:
-        return SHORT[uid]
-    name = name.replace("-Main Campus", "")
-    if name.startswith(UC):
-        return "UC " + name[len(UC):]
-    return name.replace("-", " ")
+def centroid_of(polygons: list) -> tuple[float, float]:
+    """Area centroid (x, y) of a multipolygon [polygon -> rings]."""
+    c = multipolygon_centroid([[[tuple(p) for p in ring] for ring in poly] for poly in polygons])
+    if c:
+        return c[0], c[1]
+    ring = polygons[0][0]
+    return sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring)
 
 
-def _park_short(u: dict) -> str:
-    return u.get("park") or u["name"]
-
-
-def _rules(visits_year: int, herd_year: int, ipeds_year: int) -> list[dict]:
-    return [
-        {"id": "national_park", "kind": "natural", "kinds": PARK_KINDS, "year": visits_year,
-         "text": f"The {N_PARKS} lower-48 National Parks with the most recreation visits in {visits_year} (NPS Visitor "
-                 "Use Statistics). Ranked only against other National Parks, because each unit type counts visits "
-                 "differently. Each park is drawn by its NPS unit type, so the Gateway Arch counts as a monument."},
-        {"id": "park_unit", "kind": "natural", "kinds": PARK_KINDS, "year": visits_year,
-         "text": f"The {N_UNITS} most-visited other lower-48 park units in {visits_year} (recreation areas, seashores, "
-                 "monuments, memorials ...). Parkways, trails and rivers are left out because their counts are mostly "
-                 "through-traffic. The National Mall memorials count the same visitors at each memorial, so they are "
-                 "merged into one 'National Mall' wonder ranked by its most-visited memorial, never by their sum. "
-                 "Each is drawn by its NPS unit type: recreation areas, seashores and lakeshores, and monuments and "
-                 "memorials are not called natural wonders."},
-        {"id": "research_university", "kind": "university", "year": herd_year,
-         "text": f"The {N_UNIVERSITIES} universities with the most research and development spending in fiscal "
-                 f"{herd_year} (NSF HERD, all sources) among those with the R1 Carnegie research designation (IPEDS "
-                 f"{ipeds_year}), at most {PER_METRO} per metro. R&D totals include medical schools; a few universities "
-                 "report together with their medical centre."},
-        {"id": "landmark", "kind": "landmark", "curated": True,
-         "text": f"Hand-picked by this project, not ranked by any data: {len(LANDMARKS)} widely recognised National "
-                 "Historic Landmarks and NPS sites, at most one per metro, spread across regions and themes. Listed "
-                 "alphabetically; positions from the NPS National Register GIS layer or the NPS unit centre point. No "
-                 "landmark repeats a site that a park rule already picked."},
-    ]
-
-
-JITTER_KM = (1, 2, 4, 8)
-
-
-def _county_in(loc: Locator, x, y, cell, state):
-    """The county at x/y; when the publisher files the site in another state (a point on a border river, e.g. the
-    Gateway Arch on the Mississippi, or a dam on a state line, against 1:20M county outlines), the nearest county of
-    the filed state within a few km instead. A multi-state unit filed under one state (Gateway NRA: NJ, centre in
-    NY) keeps the county at its point."""
-    county = loc.county_at(x, y, cell)
-    if not state or (county and loc.abbr_by_fips.get(county[:2]) == state):
-        return county
-    for r in JITTER_KM:
-        for dx, dy in ((r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, r), (r, -r), (-r, -r)):
-            c = loc.county_at(x + dx, y + dy)
-            if c and loc.abbr_by_fips.get(c[:2]) == state:
-                return c
-    return county
-
-
-def _place(loc: Locator, lon, lat, rings=2, filed: str | None = None, county: str | None = None):
-    """Map position of a site. `filed`: the state the publisher lists (postal abbr); `county`: a GEOID the
-    publisher gives (IPEDS), used when it is on the map."""
-    x, y, cell = loc.place(lon, lat, rings)
-    if cell < 0:
-        return None
-    filed = filed if filed in loc.mapped else None
-    if not (county and county in loc.county_set):
-        county = _county_in(loc, x, y, cell, filed)
-    if county and filed and loc.abbr_by_fips.get(county[:2]) != filed:
-        filed = None  # the point is clearly in another state: report that one
-    state = loc.state_of(county, cell, filed)
-    if state not in loc.mapped:
-        return None
-    xs, ys = loc.settle(x, y, cell)
-    return {"x": xs, "y": ys, "cell": cell, "county": county, "cbsa": loc.cbsa_of.get(county) if county else None,
-            "state": state}
-
-
-def _park_cells(loc: Locator, unit: dict):
-    if not unit.get("rings"):
-        return None
-    shape = Shape([[loc.proj(lon, lat) for lon, lat in r] for r in unit["rings"]])
-    return loc.covered_cells([shape]) or None
-
-
-def parks(loc: Locator, units: dict, visits: dict, year: int):
-    nps, other, mall = [], [], []
-    for code, v in visits.items():
-        u = units.get(code)
-        if not u or v["visits"] <= 0:
+def part_cells(P: S.Placer, polygons: list, main_cell: int, land: bool, limit: int = EXTRA_PARTS) -> list[int]:
+    """Cells of the centroids of the `limit` biggest parts of a multi-part site (RD metres in), without the main cell, in size order."""
+    parts = sorted(polygons, key=lambda p: -_polygon_area(p))[:limit + 1]
+    out: list[int] = []
+    for poly in parts:
+        if _polygon_area(poly) / 1e6 < MIN_PART_KM2:
             continue
-        if code in MALL:
-            mall.append((v["visits"], code, u))
-            continue
-        if u["type"] in LINEAR:
-            continue
-        (nps if u["type"] == "National Park" else other).append((v["visits"], code, u))
-    out = []
-    nps.sort(key=lambda t: -t[0])
-    rank = 0
-    for vis, code, u in nps:
-        pos = _place(loc, u["lon"], u["lat"], filed=u.get("state"))
-        if not pos:
-            continue
-        rank += 1
-        out.append({"id": f"nps-{code}", "name": u["name"], "short": _park_short(u), "kind": park_kind(code, u["type"]),
-                    "rule": "national_park", "rank": rank,
-                    "metrics": {"visits": vis, "year": year, "area_km2": u["area_km2"], "unit_type": u["type"]},
-                    **pos, "cells": _park_cells(loc, u), "curated": False})
-        if rank == N_PARKS:
-            break
-    if mall:
-        mall.sort(key=lambda t: -t[0])
-        lon = sum(u["lon"] for _, _, u in mall) / len(mall)
-        lat = sum(u["lat"] for _, _, u in mall) / len(mall)
-        top_vis, top_code, _ = mall[0]
-        other.append((top_vis, "MALL", {"name": "National Mall and Memorial Parks", "park": "National Mall",
-                                        "type": "National Memorial", "lon": lon, "lat": lat, "area_km2": None, "state": "DC",
-                                        "rings": None, "_members": [(c, v) for v, c, _ in mall]}))
-    other.sort(key=lambda t: -t[0])
-    rank = 0
-    for vis, code, u in other:
-        pos = _place(loc, u["lon"], u["lat"], filed=u.get("state"))
-        if not pos:
-            continue
-        rank += 1
-        metrics = {"visits": vis, "year": year, "area_km2": u["area_km2"], "unit_type": u["type"]}
-        if code == "MALL":
-            metrics.update(visits_of=MALL[u["_members"][0][0]],
-                           memorials={c: v for c, v in u["_members"]},
-                           note="Ranked by its most-visited memorial; each memorial counts the same visitors, "
-                                "so the counts are not added up.")
-        out.append({"id": f"nps-{code}", "name": u["name"], "short": _park_short(u), "kind": park_kind(code, u["type"]),
-                    "rule": "park_unit", "rank": rank, "metrics": metrics, **pos,
-                    "cells": _park_cells(loc, u), "curated": False})
-        if rank == N_UNITS:
-            break
+        c = P.site(*P.km_rd(*centroid_of([poly])), land=land)
+        if c >= 0 and c != main_cell and c not in out:
+            out.append(c)
     return out
 
 
-def universities(loc: Locator, herd: dict, ipeds: dict, ipeds_year: int):
-    inst = ipeds["institutions"]
-    out, per_metro, skipped = [], Counter(), []
-    rank = 0
-    for h in herd["institutions"]:  # sorted by R&D, largest first
-        uid = h.get("unitid")
-        i = inst.get(uid) if uid else None
-        if not i or i["research"] != 1 or i["lat"] is None or not h.get("rd_usd"):
-            continue
-        pos = _place(loc, i["lon"], i["lat"], filed=i["state"], county=i["county"])
-        if not pos:
-            continue
-        metro = pos["cbsa"] or i["cbsa"]
-        if metro and per_metro[metro] >= PER_METRO:
-            skipped.append(i["name"])
-            continue
-        per_metro[metro] += bool(metro)
-        rank += 1
-        metrics = {"rd_usd": round(h["rd_usd"]), "federal_usd": round(h["federal_usd"]) if h.get("federal_usd") else None,
-                   "year": herd["year"], "enrollment": i["enrollment"], "enrollment_year": ipeds.get("enrollment_year"),
-                   "r1": True, "med_school": bool(h.get("med_school"))}
-        if h.get("unitid_matched_by_hand") and h["name"] != i["name"]:
-            metrics["reported_as"] = h["name"]  # a combined report matched to its lead campus
-        out.append({"id": f"univ-{uid}", "name": i["name"].replace("-Main Campus", ""), "short": _short_univ(uid, i["name"]),
-                    "kind": "university", "rule": "research_university", "rank": rank, "metrics": metrics, **pos,
-                    "cells": None, "curated": False})
-        if rank == N_UNIVERSITIES:
-            break
-    return out, skipped
+def rank_universities(enrol: dict[str, int | None]) -> list[str]:
+    """Keys ordered by enrolment, largest first; a university without a figure comes last (alphabetically among its kind)."""
+    return sorted(enrol, key=lambda k: (enrol[k] is None, -(enrol[k] or 0), k))
 
 
-def landmarks(loc: Locator, units: dict, visits: dict, year: int, nhl: dict, taken: set):
-    picked, missing = [], []
-    for src, key, name in LANDMARKS:
-        wid = f"nps-{key}" if src == "nps" else f"nhl-{key}"
-        if wid in taken:
+def _wonder(id, name, kind, rule, cell, x, y, description, source, **extra):
+    return {"id": id, "name": name, "kind": kind, "rule": rule, "cell": cell, "x": x, "y": y, "description": description, "source": source, **extra}
+
+
+def unesco(P: S.Placer) -> list[dict]:
+    out = []
+    for s in load_interim("rce_werelderfgoed")["sites"]:
+        polys = s["polygons"]
+        big = max(polys, key=_polygon_area)
+        x, y = P.km_rd(*centroid_of([big]))
+        land = s["type"] != "natuur"
+        cell = P.site(x, y, land=land)
+        extra_cells = part_cells(P, polys, cell, land) if len(polys) > 1 else []
+        area = sum(_polygon_area(p) for p in polys) / 1e6
+        kinds = {"cultuurlandschap": "cultural landscape", "gebouwd erfgoed": "built heritage", "archeologie": "archaeological site", "natuur": "natural site"}
+        out.append(_wonder(f"unesco-{s['ref']}", s["name"], "heritage", "unesco", cell, x, y,
+                           f"UNESCO World Heritage since {s['year']}; {kinds.get(s['type'], s['type'])}, {area:.2f} km² inside the property boundary"
+                           + (f" in {len(polys)} parts" if len(polys) > 1 else ""), "rce_werelderfgoed", url=s["url"],
+                           extra_cells=extra_cells or None, metrics={"year": s["year"], "area_km2": round(area, 2), "parts": len(polys), "unesco_ref": s["ref"]}))
+    out.sort(key=lambda w: (w["metrics"]["year"], w["name"]))
+    for i, w in enumerate(out, 1):
+        w["rank"] = i
+    return out
+
+
+def national_parks(P: S.Placer) -> list[dict]:
+    out = []
+    for p in load_interim("rvo_nationale_parken")["parks"]:
+        x, y = P.km_rd(*centroid_of(p["polygons"]))
+        ha = p["hectares"]
+        out.append(_wonder(f"np-{_slug(p['name'])}", p["name"], "nature", "national_park", P.site(x, y, land=False), x, y,
+                           f"National park" + (f", designated {p['designated']}" if p["designated"] else "") + (f"; {ha:,.0f} ha" if ha else ""),
+                           "rvo_nationale_parken", metrics={"hectares": round(ha) if ha else None, "designated": p["designated"]}))
+    out.sort(key=lambda w: (-(w["metrics"]["hectares"] or 0), w["name"]))
+    for i, w in enumerate(out, 1):
+        w["rank"] = i
+    return out
+
+
+def universities(P: S.Placer) -> tuple[list[dict], list[dict]]:
+    loc = load_interim("wikidata_locaties")["items"]
+    duo = load_interim("duo_wo")
+    year = str(duo["year"])
+    enrol = {k: ((duo["institutions"].get(v[0]) or {}).get("students", {}).get(year) if v[0] else None) for k, v in UNIVERSITIES.items()}
+    ranked = rank_universities(enrol)
+    out = []
+    for i, k in enumerate(ranked, 1):
+        name = UNIVERSITIES[k][1]
+        l = loc[k]
+        if l["lon"] is None:
             continue
-        if src == "nps":
-            u = units.get(key)
-            pos = u and _place(loc, u["lon"], u["lat"], filed=u.get("state"))
-            metrics = {"visits": visits.get(key, {}).get("visits"), "year": year, "unit_type": u and u["type"]}
-            full = u and u["name"]
-        else:
-            l = nhl.get(key)
-            pos = l and _place(loc, l["lon"], l["lat"], filed=loc.state_names.get(l.get("state") or ""))
-            metrics = {"designated": int(l["designated"]) if l and l.get("designated") else None,
-                       "nhl_ref": key}
-            if metrics["designated"] is None and key in DESIGNATED_FILL:
-                metrics["designated"], metrics["note"] = DESIGNATED_FILL[key]
-            full = l and l["name"]
-        if not pos:
-            missing.append(name)
+        x, y = P.km(l["lon"], l["lat"])
+        e = enrol[k]
+        out.append(_wonder(f"uni-{k}", name, "university", "research_university", P.site(x, y, land=True), x, y,
+                           f"Research university; {e:,} students enrolled on 1 October {year} (DUO)" if e else "Research university; no DUO enrolment figure (the Open Universiteit is not in the file)",
+                           "duo_wo", rank=i, metrics={"enrolment": e, "enrolment_year": duo["year"] if e else None, "qid": l["qid"]}))
+    return out[:N_UNIVERSITY_WONDERS], out[N_UNIVERSITY_WONDERS:]
+
+
+def delta_works(P: S.Placer) -> list[dict]:
+    loc = load_interim("wikidata_locaties")["items"]
+    out = []
+    for key, name, what in WORKS:
+        l = loc[key]
+        if l["lon"] is None:
             continue
-        if wid in PLACE_OVERRIDE:
-            st, county, why = PLACE_OVERRIDE[wid]
-            pos = dict(pos, state=st, county=county, cbsa=loc.cbsa_of.get(county), state_note=why)
-        picked.append({"id": wid, "name": name, "short": name.split(" (")[0], "kind": "landmark", "rule": "landmark",
-                       "rank": None, "metrics": metrics, **pos, "cells": None, "curated": True,
-                       "listed_as": full})
-    picked.sort(key=lambda w: w["name"])
-    for k, w in enumerate(picked, 1):
-        w["rank"] = k
-    return picked, missing
+        x, y = P.km(l["lon"], l["lat"])
+        out.append(_wonder(f"works-{key}", name, "engineering", "delta_works", P.site(x, y, land=False), x, y, what, "wikidata_locaties",
+                           metrics={"qid": l["qid"]}))
+    return out
+
+
+def economic(P: S.Placer, infra: dict) -> list[dict]:
+    out = []
+    if infra["ports"]:
+        p = infra["ports"][0]
+        out.append(_wonder("econ-port-rotterdam" if "Rotterdam" in p["name"] else f"econ-port-{_slug(p['name'])}", p["name"].replace("Havengebied ", "Port of "),
+                           "economic", "economic", p["cell"], p["x"], p["y"],
+                           f"The largest sea port of the Netherlands: {p['tonnes_k'] * 1000:,.0f} tonnes of goods handled in {p['year']} (CBS)", "cbs_zeevaart",
+                           metrics={"tonnes_k": p["tonnes_k"], "year": p["year"]}))
+    if infra["airports"]:
+        a = infra["airports"][0]
+        out.append(_wonder("econ-schiphol", a["name"].replace("Amsterdam Airport ", ""), "economic", "economic", a["cell"], a["x"], a["y"],
+                           f"The busiest airport of the Netherlands: {a['passengers']:,} passengers in {a['year']} (CBS)", "cbs_luchtvaart",
+                           metrics={"passengers": a["passengers"], "year": a["year"]}))
+    return out
+
+
+def windmill_wonders(P: S.Placer) -> tuple[list[dict], dict]:
+    """Zaanse Schans at the hex of its Wikidata coordinate, with the mill count of that hex and its rank among all hexes (Kinderdijk's hex has
+    the most and is a UNESCO wonder already)."""
+    per_cell = defaultdict(int)
+    for m in load_interim("rce_molens")["mills"]:
+        if m["category"] == "windmolen" and m["state"] == "bestaand":
+            c = P.site(*P.km_rd(m["x"], m["y"]), land=True)
+            if c >= 0:
+                per_cell[c] += 1
+    loc = load_interim("wikidata_locaties")["items"]["zaanseschans"]
+    zx, zy = P.km(loc["lon"], loc["lat"])
+    zcell = P.site(zx, zy, land=True)
+    n = per_cell.get(zcell, 0)
+    rank = 1 + sum(1 for v in per_cell.values() if v > n)
+    top = max(per_cell.values())
+    stats = {"zaanse_schans_cell": zcell, "zaanse_schans_mills": n, "zaanse_schans_hex_rank": rank, "most_mills_in_a_hex": top,
+             "hexes_with_10_or_more": sum(1 for v in per_cell.values() if v >= MILL_SITE_MIN)}
+    w = _wonder("windmill-zaanse-schans", "Zaanse Schans", "landmark", "windmill", zcell, zx, zy,
+                f"Open-air mill district of the Zaanstreek; its hex holds {n} existing windmills (RCE), one of the {stats['hexes_with_10_or_more']} hexes with "
+                f"{MILL_SITE_MIN} or more", "rce_molens", curated=True, metrics={"mills_in_hex": n, "hex_rank": rank, "qid": loc["qid"]})
+    return [w], stats
+
+
+RULES = [
+    {"id": "unesco", "kind": "heritage", "text": "All 12 UNESCO World Heritage properties in the European Netherlands (RCE boundaries). A property in several parts "
+     "sits at the hex of the centroid of its largest part; `extra_cells` lists the hexes of its other biggest parts. Ranked by year of inscription."},
+    {"id": "national_park", "kind": "nature", "text": "All 22 national parks (RVO boundaries, including Hollandse Duinen, designated in 2026), each at the hex of "
+     "its centroid. Ranked by area."},
+    {"id": "research_university", "kind": "university", "text": f"The 14 WO universities. The {N_UNIVERSITY_WONDERS} with the most students enrolled on 1 October "
+     "2025 (DUO) are wonders; the other nine are listed in `minor_sites`. The Open Universiteit has no figure in the DUO file, so it is listed last."},
+    {"id": "delta_works", "kind": "engineering", "text": "The North Sea Protection Works of the Zuiderzee and Delta Works, which the American Society of Civil "
+     "Engineers named one of the Seven Wonders of the Modern World in 1994: Afsluitdijk, Oosterscheldekering, Maeslantkering, Haringvlietdam, "
+     "Brouwersdam and Hartelkering (Wikidata coordinates)."},
+    {"id": "economic", "kind": "economic", "text": "The largest sea port by tonnes handled (CBS 85598NED) and the busiest airport by passengers (CBS 37478hvv), "
+     "both for 2025."},
+    {"id": "windmill", "kind": "landmark", "curated": True, "text": "Windmill sites. Kinderdijk-Elshout is both a UNESCO property and the hex with the most "
+     "existing windmills (RCE, 21), so it is a wonder under the unesco rule. Zaanse Schans, the other famous mill district, is added by this project "
+     f"(curated) at the hex of its Wikidata coordinate, a hex with at least {MILL_SITE_MIN} existing windmills."},
+]
 
 
 def build() -> None:
     world = load_interim("_world")
-    loc = Locator(world)
-    nps_p, vis_p, ipeds_p, herd_p, nhl_p = (load_interim_payload(n) for n in
-                                            ("nps_boundaries", "nps_visits", "ipeds", "herd", "nhl_landmarks"))
-    units = {u["code"]: u for u in nps_p["data"]["units"]}
-    visits, year = vis_p["data"]["units"], vis_p["data"]["year"]
-    ipeds, herd = ipeds_p["data"], herd_p["data"]
-
-    w = parks(loc, units, visits, year)
-    unis, skipped = universities(loc, herd, ipeds, ipeds["year"])
-    w += unis
-    lm, missing = landmarks(loc, units, visits, year, nhl_p["data"]["landmarks"], {x["id"] for x in w})
-    w += lm
+    P = S.Placer(world)
+    infra = json.loads(Path(__file__).resolve().parents[2].joinpath("web/data/infrastructure.json").read_text(encoding="utf-8"))
+    uni_w, uni_minor = universities(P)
+    mill, mill_stats = windmill_wonders(P)
+    wonders = unesco(P) + national_parks(P) + uni_w + delta_works(P) + economic(P, infra) + mill
+    minor = uni_minor
+    for group in (wonders, minor):
+        P.settle(group)
+    ids = S.city_ids()
+    for group in (wonders, minor):
+        P.locate(group, ids)
+    for w in wonders + minor:
+        if w.get("extra_cells") is None:
+            w.pop("extra_cells", None)
     doc = {
-        "version": 1,
-        "vintage": {"parks": vis_p.get("vintage"), "boundaries": nps_p.get("vintage"),
-                    "universities": f"{herd_p.get('vintage')}; {ipeds_p.get('vintage')}",
-                    "landmarks": nhl_p.get("vintage")},
-        "sources": ["nps_boundaries", "nps_visits", "ipeds", "herd", "nhl_landmarks"],
-        "rules": _rules(year, herd["year"], ipeds["year"]),
-        "national": {"park_visits": vis_p["data"]["total"], "park_visits_year": year,
-                     "r1_universities": sum(1 for i in ipeds["institutions"].values() if i["research"] == 1)},
-        "wonders": w,
+        "version": 3,
+        "vintage": {"heritage": "RCE Werelderfgoed boundaries", "parks": "RVO Nationale Parken (22 parks, Hollandse Duinen designated 2026)",
+                    "universities": "DUO ingeschrevenen WO, 1 October 2025", "works": "Wikidata coordinates", "economic": "CBS 2025"},
+        "sources": ["rce_werelderfgoed", "rvo_nationale_parken", "duo_wo", "wikidata_locaties", "cbs_zeevaart", "cbs_luchtvaart", "rce_molens"],
+        "rules": RULES,
+        "national": {"unesco_properties": 12, "national_parks": 22, "universities": 14, "wonders": len(wonders), "minor_sites": len(minor),
+                     "windmill_check": mill_stats},
+        "wonders": wonders, "minor_sites": minor,
     }
     write_web("wonders.json", doc)
-    kinds = Counter(x["rule"] for x in w)
-    print(f"    {len(w)} wonders: {dict(kinds)}; universities skipped by the per-metro cap: {skipped}"
-          + (f"; landmarks not found: {missing}" if missing else ""))
+    by = defaultdict(int)
+    for w in wonders:
+        by[w["rule"]] += 1
+    print("    " + ", ".join(f"{r['id']} {by[r['id']]}" for r in RULES) + f"; {len(minor)} minor sites; windmill hex check {mill_stats}")
 
 
-# --- check --------------------------------------------------------------------------------
+# ----------------------------------------------------------------------------- check
 
-KINDS = {"natural", "recreation", "coastal", "monument", "university", "landmark"}
+EXPECTED = {"unesco": 12, "national_park": 22, "research_university": 5, "delta_works": 6, "economic": 2, "windmill": 1}
+WONDER_KEYS = {"id", "name", "kind", "cell", "rule", "description", "source", "x", "y", "province", "gemeente", "city"}
 
 
-def check(web_dir) -> list[tuple[str, str]]:
-    path = Path(web_dir) / "wonders.json"
-    if not path.exists():
-        return [("NOTE", "wonders.json not built (optional)")]
-    d = json.loads(path.read_text())
-    world = _load(web_dir, "world.json") or {}
-    cities = _load(web_dir, "cities.json") or []
-    g = world.get("grid") or {}
-    n_cells = (g.get("cols") or 0) * (g.get("rows") or 0)
-    owner = world.get("owner") or []
-    counties = {c["geoid"] for c in world.get("counties") or []}
-    city_ids = {c["id"] for c in cities}
+def validate(doc: dict, world: dict | None, cities: list | None) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
 
-    def cell_ok(c):
-        return isinstance(c, int) and not isinstance(c, bool) and (not n_cells or 0 <= c < n_cells) and \
-            (not owner or (c < len(owner) and owner[c] >= 0))
+    def add(level, msg):
+        out.append((level, msg))
 
-    bad = []
-    if d.get("version") != 1:
-        bad.append("version must be 1")
-    if not isinstance(d.get("sources"), list) or not d.get("sources"):
-        bad.append("sources must be a non-empty list")
-    rules = {r.get("id"): r for r in d.get("rules") or []}
-    if not rules or not all(isinstance(r.get("text"), str) and r.get("kind") in KINDS
-                            and set(r.get("kinds") or [r.get("kind")]) <= KINDS for r in rules.values()):
-        bad.append("rules must each have an id, a kind (and optional kinds) and text")
-    ids, ranks = set(), Counter()
-    for x in d.get("wonders") or []:
-        tag = f"wonder {x.get('id')!r}"
-        if not isinstance(x.get("id"), str) or x["id"] in ids:
-            bad.append(f"{tag}: missing or duplicate id")
-        ids.add(x.get("id"))
-        r = rules.get(x.get("rule"))
-        if r is None or x.get("kind") not in (r.get("kinds") or [r.get("kind")]):
-            bad.append(f"{tag}: unknown rule or kind not allowed by its rule")
-        if not isinstance(x.get("rank"), int) or x["rank"] < 1:
-            bad.append(f"{tag}: rank must be an int >= 1")
-        ranks[(x.get("rule"), x.get("rank"))] += 1
-        if not isinstance(x.get("name"), str) or not isinstance(x.get("short"), str):
-            bad.append(f"{tag}: name/short missing")
-        if not isinstance(x.get("metrics"), dict):
-            bad.append(f"{tag}: metrics must be an object")
-        if not cell_ok(x.get("cell")) or not _is_num(x.get("x")) or not _is_num(x.get("y")):
-            bad.append(f"{tag}: bad cell/x/y")
-        if x.get("cells") is not None and (not x["cells"] or not all(cell_ok(c) for c in x["cells"])):
-            bad.append(f"{tag}: cells must be null or a non-empty list of US land cells")
-        if x.get("county") is not None and counties and x["county"] not in counties:
-            bad.append(f"{tag}: county not in world.json")
-        if x.get("cbsa") is not None and city_ids and x["cbsa"] not in city_ids:
-            bad.append(f"{tag}: cbsa not in cities.json")
-        if not isinstance(x.get("curated"), bool) or x.get("curated") != bool(rules.get(x.get("rule"), {}).get("curated")):
-            bad.append(f"{tag}: curated must match its rule")
-        m = x.get("metrics") or {}
-        for k in ("visits", "rd_usd", "federal_usd", "enrollment"):
-            if m.get(k) is not None and not (_is_num(m[k]) and m[k] > 0):
-                bad.append(f"{tag}: metrics.{k} must be > 0 or null")
-    dup = [k for k, v in ranks.items() if v > 1]
-    if dup:
-        bad.append(f"duplicate ranks within a rule: {dup[:3]}")
-    out = [("FAIL", f"wonders.json: {m}") for m in bad[:12]]
-    if len(bad) > 12:
-        out.append(("FAIL", f"wonders.json: … and {len(bad) - 12} more problems"))
-    size = path.stat().st_size
-    out.append(("WARN" if size > 300_000 else "PASS", f"wonders.json {size / 1e3:.0f} kB (eager budget ~300 kB)"))
-    n = len(d.get("wonders") or [])
-    by_rule = Counter(x.get("rule") for x in d.get("wonders") or [])
-    if not bad:
-        out.append(("PASS", f"wonders.json: {n} wonders ({', '.join(f'{v} {k}' for k, v in by_rule.items())})"))
-    if not 30 <= n <= 60:
-        out.append(("WARN", f"wonders.json: {n} wonders (expected about 30-60)"))
+    wonders = doc.get("wonders") or []
+    if not wonders:
+        return [("NOTE", "wonders.json is a placeholder (no wonders): not built yet")]
+    rules = {r["id"]: r for r in doc.get("rules", [])}
+    ids = [w.get("id") for w in wonders + (doc.get("minor_sites") or [])]
+    add("PASS" if len(set(ids)) == len(ids) else "FAIL", f"{len(ids)} wonders and minor sites with unique ids")
+    n_cells = world["grid"]["cols"] * world["grid"]["rows"] if world else None
+    problems = []
+    for w in wonders + (doc.get("minor_sites") or []):
+        if not WONDER_KEYS <= set(w) or w["rule"] not in rules:
+            problems.append(f"{w.get('id')}: keys or rule")
+            continue
+        for c in [w["cell"], *(w.get("extra_cells") or [])]:
+            if not isinstance(c, int) or c < 0 or (n_cells and c >= n_cells):
+                problems.append(f"{w['id']}: cell {c}")
+    add("FAIL" if problems else "PASS", "every wonder has its keys and valid cells" if not problems else "; ".join(problems[:6]))
+    counts = defaultdict(int)
+    for w in wonders:
+        counts[w["rule"]] += 1
+    bad = {r: (counts[r], n) for r, n in EXPECTED.items() if counts[r] != n}
+    add("FAIL" if bad else "PASS", "wonder counts per rule: " + ", ".join(f"{r} {counts[r]}" for r in EXPECTED) if not bad else f"unexpected counts (got, want): {bad}")
+    minor = doc.get("minor_sites") or []
+    add("PASS" if len(minor) == 9 else "FAIL", f"{len(minor)} minor university sites (want 9)")
+    from .resources import FORBIDDEN
+
+    text = " ".join(f"{w['name']} {w['description']}" for w in wonders + minor) + " " + " ".join(r["text"] for r in doc.get("rules", []))
+    add("FAIL" if FORBIDDEN.search(text) else "PASS", "nothing military" if not FORBIDDEN.search(text) else "military words found")
+    chk = (doc.get("national") or {}).get("windmill_check") or {}
+    if chk:
+        ok = chk.get("zaanse_schans_mills", 0) >= MILL_SITE_MIN
+        add("PASS" if ok else "WARN", f"Zaanse Schans' hex holds {chk.get('zaanse_schans_mills')} existing windmills (rule: at least {MILL_SITE_MIN})")
     return out
+
+
+def check(web_dir: Path) -> list[tuple[str, str]]:
+    web = Path(web_dir)
+    path = web / "wonders.json"
+    if not path.exists():
+        return [("NOTE", "wonders.json is missing")]
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        return [("FAIL", f"wonders.json is not valid JSON: {exc}")]
+    world = json.loads((web / "world.json").read_text(encoding="utf-8")) if (web / "world.json").exists() else None
+    cities = json.loads((web / "cities.json").read_text(encoding="utf-8")) if (web / "cities.json").exists() else None
+    return validate(doc, world, cities)

@@ -1,16 +1,13 @@
-"""Citizens: each metro's mix of people for the City View's person icons, from ACS 1-year tables (acs_1yr).
+"""citizens.json: each of the 40 cities' mix of people for the City View's rows of figures (phase 5, NL v3).
 
-Five rows per metro: workers by occupation (C24010), people by age (B01001, median age B01002), how workers get to
-work (C08301), adults 25+ by education (C15003) and people by place of birth (B05002). The ACS interim keeps male and
-female lines apart; this builder adds them (female line = male line + 36 in C24010, + 24 in B01001).
+Five rows, each a set of groups that add up to the whole: work (employee jobs by industry group, 83582NED, December 2025), age
+(70072ned, 1 January 2026), origin (place of birth, 70072ned, 1 January 2026), education (86232NED, 2024) and households (70072ned,
+1 January 2025: the 2026 households are not published yet). CBS has no occupation data per gemeente, so `work` replaces usaciv's
+occupation row. Commuting is not built (owner decision).
 
-Icon counts (`figures`) are computed here with largest-remainder rounding, so each row's figures add up exactly to
-its icon count and the frontend only draws them. Census leaves some small areas out of a table entirely: that row
-is then null (never zeros), and a city missing from every table is null.
-
-`specialists` lists the categories whose share is at least SPECIALIST_HIGH or at most SPECIALIST_LOW times the
-national share (up to MAX_HIGH over-represented, strongest first, then up to MAX_LOW under-represented; categories
-under MIN_SHARE in both the city and the nation are skipped as noise). `reliable` is false for micropolitan areas, whose 1-year margins of error are large.
+Figures are rounded with the largest-remainder method so each row's figures add up exactly to its figure count. A value CBS does not
+publish is null: a group with a suppressed part has null count and share, and its row then has `complete: false`, `withheld` and no
+figures, never an estimate. `specialists` and `standout` compare a group's share with the national share (rules in RULE_TEXT).
 """
 
 from __future__ import annotations
@@ -22,93 +19,99 @@ from pathlib import Path
 from ..core.paths import WEB_DATA
 from ..core.store import load_interim, write_web
 
-REQUIRES = ["acs_1yr", "cities.json"]
+REQUIRES = ["cbs_bevolking", "cbs_banen_sbi", "cbs_opleiding", "cities.json"]
 PRODUCES = ["citizens.json"]
 
-FIGURES = {"workforce": 20, "age": 10, "commute": 10}
+NATION = "NL01"
 SPECIALIST_HIGH = 1.5
 SPECIALIST_LOW = 0.67
-MIN_SHARE = 0.01
-MAX_HIGH, MAX_LOW = 4, 2  # specialists kept: the strongest over- and under-represented categories
-NATION = "0100000US"
+MIN_SHARE = 0.01  # specialists: groups under 1% both in the city and in the nation are noise
+MAX_HIGH, MAX_LOW = 4, 2
+STANDOUT_MIN_SHARE = 0.05  # the standout group is at least 5% of its row in the city ...
+STANDOUT_MIN_RATIO = SPECIALIST_HIGH  # ... and at least 1.5x the national share; the highest ratio wins
+SUM_TOLERANCE = 0.01  # a complete row's counts add up to its total within 1% (jobs are published rounded to 100)
 
 
-def _lines(table: str, plus: list[int], minus: list[int] = (), female: int | None = None) -> dict:
-    return {"table": table, "plus": plus, "minus": list(minus), "female": female}
+def _g(key, label, short, icon, lines, parts, phrase):
+    return {"key": key, "label": label, "short": short, "icon": icon, "lines": lines, "phrase": phrase, "_parts": parts}
 
 
-def _g(key, label, icon, spec):
-    """A category: `spec` = which estimate lines it adds (and subtracts); female lines are male + `female`."""
-    t, plus, minus, fem = spec["table"], spec["plus"], spec["minus"], spec["female"]
-    txt = " + ".join(f"{l:03d}" for l in plus) + "".join(f" − {l:03d}" for l in minus)
-    if fem:
-        txt += f" (male lines; female = male + {fem})"
-    return {"key": key, "label": label, "icon": icon, "lines": f"{t} {txt}", "_spec": spec}
+ROWS = [
+    {"id": "work", "title": "Work", "sub": "employee jobs by industry", "noun": ["job", "jobs"], "figures": 20, "source": "cbs_banen_sbi",
+     "table": "83582NED", "period": "December 2025", "universe": "Employee jobs in December 2025, where the work is done (no self-employed)",
+     "groups": [
+         _g("agriculture", "Agriculture, forestry & fishing", "Agriculture", "c-farmer", "SBI A", ["A"],
+            ["is in agriculture, forestry or fishing", "are in agriculture, forestry or fishing"]),
+         _g("industry", "Industry, energy & construction", "Industry & building", "c-maker", "SBI B-F", ["B-F"],
+            ["is in industry, energy or construction", "are in industry, energy or construction"]),
+         _g("trade", "Trade, transport & hospitality", "Trade & transport", "c-clerk", "SBI G-I", ["G-I"],
+            ["is in trade, transport or hospitality", "are in trade, transport or hospitality"]),
+         _g("business", "Business services & IT", "Business & IT", "c-executive", "SBI J + K + L + M-N", ["J", "K", "L", "M-N"],
+            ["is in business services, finance or IT", "are in business services, finance or IT"]),
+         _g("public", "Public sector & education", "Public & education", "c-scholar", "SBI O + P", ["O", "P"],
+            ["is in public administration or education", "are in public administration or education"]),
+         _g("health", "Health & care", "Health & care", "c-healer", "SBI Q", ["Q"],
+            ["is in health or social care", "are in health or social care"]),
+         _g("culture", "Culture, recreation & other services", "Culture & other", "c-artist", "SBI R + S", ["R", "S"],
+            ["is in culture, sport or other services", "are in culture, sport or other services"]),
+     ]},
+    {"id": "age", "title": "Generations", "sub": "by age", "noun": ["resident", "residents"], "figures": 10, "source": "cbs_bevolking",
+     "table": "70072ned", "period": "1 January 2026", "universe": "Residents on 1 January 2026",
+     "groups": [
+         _g("child", "Children (0-15)", "0-15", "c-child", "age_0_15", ["age_0_15"], ["is a child (under 15)", "are children (under 15)"]),
+         _g("young", "Young people (15-25)", "15-25", "c-young", "age_15_25", ["age_15_25"], ["is 15 to 25", "are 15 to 25"]),
+         _g("adult", "Adults (25-45)", "25-45", "c-adult", "age_25_45", ["age_25_45"], ["is 25 to 45", "are 25 to 45"]),
+         _g("midlife", "Middle-aged (45-65)", "45-65", "c-midlife", "age_45_65", ["age_45_65"], ["is 45 to 65", "are 45 to 65"]),
+         _g("elder", "Elders (65+)", "65+", "c-elder", "age_65_79 + age_80_plus", ["age_65_79", "age_80_plus"], ["is 65 or older", "are 65 or older"]),
+     ]},
+    {"id": "origin", "title": "Origins", "sub": "where residents were born", "noun": ["resident", "residents"], "figures": 10,
+     "source": "cbs_bevolking", "table": "70072ned", "period": "1 January 2026",
+     "universe": "Residents on 1 January 2026 by country of birth (CBS counts Turkey and the Caucasus as Asia)",
+     "groups": [
+         _g("born_nl", "Born in the Netherlands", "Born here", "c-local", "Geboren in Nederland (3 lines)",
+            ["born_nl_origin_nl", "born_nl_origin_europe", "born_nl_origin_outside"], ["was born in the Netherlands", "were born in the Netherlands"]),
+         _g("born_europe", "Born elsewhere in Europe", "Elsewhere in Europe", "c-newcomer", "Geboren buiten Nederland, Europa", ["born_europe"],
+            ["was born elsewhere in Europe", "were born elsewhere in Europe"]),
+         _g("born_outside", "Born outside Europe", "Outside Europe", "c-immigrant", "Geboren buiten Nederland, buiten Europa", ["born_outside_europe"],
+            ["was born outside Europe", "were born outside Europe"]),
+     ]},
+    {"id": "education", "title": "Education", "sub": "persons aged 15 to 75", "noun": ["adult", "adults 15-75"], "figures": 10,
+     "source": "cbs_opleiding", "table": "86232NED", "period": "2024",
+     "universe": "Persons aged 15 to 75 whose highest level of education is known (survey estimates)",
+     "groups": [
+         _g("low", "Lower (primary, vmbo, mbo 1)", "Lower", "c-edu0", "Basisonderwijs, vmbo, mbo1", ["low"],
+            ["has primary, vmbo or mbo 1 as the highest level", "have primary, vmbo or mbo 1 as the highest level"]),
+         _g("middle", "Middle (havo, vwo, mbo 2-4)", "Middle", "c-edu1", "Havo, vwo, mbo2-4", ["mid"],
+            ["has havo, vwo or mbo 2-4 as the highest level", "have havo, vwo or mbo 2-4 as the highest level"]),
+         _g("high", "Higher (hbo, wo)", "Higher", "c-edu3", "Hbo, wo", ["high"],
+            ["has a hbo or university degree", "have a hbo or university degree"]),
+     ]},
+    {"id": "households", "title": "Households", "sub": "private households", "noun": ["household", "households"], "figures": 10,
+     "source": "cbs_bevolking", "table": "70072ned", "period": "1 January 2025",
+     "universe": "Private households on 1 January 2025 (not yet published for 2026)",
+     "groups": [
+         _g("single", "Living alone", "Alone", "c-single", "Eenpersoonshuishoudens", ["hh_single"], ["is a person living alone", "are people living alone"]),
+         _g("couple", "Several people, no children", "No children", "c-couple", "Meerpersoonshuishoudens zonder kinderen", ["hh_no_children"],
+            ["has several people and no children", "have several people and no children"]),
+         _g("family", "Several people, with children", "With children", "c-family", "Meerpersoonshuishoudens met kinderen", ["hh_children"],
+            ["has several people and children", "have several people and children"]),
+     ]},
+]
+ROW_BY_ID = {r["id"]: r for r in ROWS}
+
+RULE_TEXT = (
+    f"Figures are rounded with the largest-remainder method so each row adds up exactly. A row is complete when CBS publishes every "
+    f"group; where it suppresses a part, that group is null, the row is marked incomplete and has no figures. A specialist is a group "
+    f"whose share is at least {SPECIALIST_HIGH:g}x or at most {SPECIALIST_LOW:g}x the national share (groups under {MIN_SHARE:.0%} both "
+    f"here and nationally are skipped); up to {MAX_HIGH} over- and {MAX_LOW} under-represented are listed. The standout is the one group, "
+    f"in any row, that is at least {STANDOUT_MIN_SHARE:.0%} of its row in the city and has the highest ratio to the national share, "
+    f"provided that ratio is at least {STANDOUT_MIN_RATIO:g}; otherwise there is none. Jobs are employees where the work is done; "
+    f"CBS publishes no occupations per gemeente."
+)
 
 
-def _r(a, b):
-    return list(range(a, b + 1))
-
-
-C24, B01 = "C24010", "B01001"
-GROUPS = {
-    "workforce": [
-        _g("executive", "Executives & managers", "c-executive", _lines(C24, [4], female=36)),
-        _g("engineer", "Engineers, coders & scientists", "c-engineer", _lines(C24, [7], female=36)),
-        _g("scholar", "Teachers, lawyers, artists & media", "c-scholar", _lines(C24, [11], female=36)),
-        _g("healer", "Health workers", "c-healer", _lines(C24, [16, 20], female=36)),
-        _g("service", "Service workers (food, cleaning, care, protection)", "c-service",
-           _lines(C24, [19], [20], female=36)),
-        _g("clerk", "Sales & office workers", "c-clerk", _lines(C24, [27], female=36)),
-        _g("farmer", "Farmers, fishers & foresters", "c-farmer", _lines(C24, [31], female=36)),
-        _g("builder", "Builders & repairers", "c-builder", _lines(C24, [30], [31], female=36)),
-        _g("maker", "Factory, transport & warehouse workers", "c-maker", _lines(C24, [34], female=36)),
-    ],
-    "age": [
-        _g("child", "Children (under 18)", "c-child", _lines(B01, _r(3, 6), female=24)),
-        _g("young", "Young adults (18-34)", "c-young", _lines(B01, _r(7, 12), female=24)),
-        _g("midlife", "Middle-aged (35-64)", "c-midlife", _lines(B01, _r(13, 19), female=24)),
-        _g("elder", "Elders (65+)", "c-elder", _lines(B01, _r(20, 25), female=24)),
-    ],
-    "commute": [
-        _g("drove_alone", "Drive alone", "c-car", _lines("C08301", [3])),
-        _g("carpool", "Carpool", "c-carpool", _lines("C08301", [4])),
-        _g("transit", "Public transit", "c-transit", _lines("C08301", [8])),
-        _g("walk", "Walk", "c-walk", _lines("C08301", [9])),
-        _g("other", "Bike, taxi, motorcycle & other", "c-bike", _lines("C08301", [10])),
-        _g("home", "Work from home", "c-home", _lines("C08301", [11])),
-    ],
-    "education": [
-        _g("less_than_hs", "No high-school diploma", "c-edu0", _lines("C15003", _r(2, 9))),
-        _g("high_school", "High school or GED", "c-edu1", _lines("C15003", [10, 11])),
-        _g("some_college", "Some college or associate's", "c-edu2", _lines("C15003", [12, 13, 14])),
-        _g("bachelors", "Bachelor's degree", "c-edu3", _lines("C15003", [15])),
-        _g("graduate", "Master's, professional or doctorate", "c-edu4", _lines("C15003", [16, 17, 18])),
-    ],
-    "nativity": [
-        _g("born_in_state", "Born in this state", "c-local", _lines("B05002", [3])),
-        _g("other_state", "Born in another state", "c-newcomer", _lines("B05002", [4])),
-        _g("native_abroad", "Born a U.S. citizen abroad or in a territory", "c-abroad", _lines("B05002", [2], [3, 4])),
-        _g("foreign_born", "Born in another country", "c-immigrant", _lines("B05002", [13])),
-    ],
-}
-TOTALS = {"workforce": "C24010_001", "age": "B01001_001", "commute": "C08301_001", "education": "C15003_001",
-          "nativity": "B05002_001"}
-ROW_LABELS = {
-    "workforce": "Employed civilians 16+ by occupation",
-    "age": "Residents by age",
-    "commute": "Workers 16+ by how they get to work",
-    "education": "Adults 25+ by education",
-    "nativity": "Residents by place of birth",
-}
-
-
-def largest_remainder(values: dict[str, float], n: int) -> dict[str, int]:
-    """Integer counts summing exactly to n, proportional to `values` (Hamilton's method).
-
-    Ties in the remainders go to the larger value, then to the earlier key, so the result is deterministic.
-    Negative values count as 0. All-zero input → all zeros.
-    """
+def largest_remainder(values: dict, n: int) -> dict:
+    """Integer figures summing exactly to n, proportional to `values` (Hamilton). Ties go to the larger value, then the earlier key."""
     keys = list(values)
     vals = [max(0.0, float(values[k] or 0)) for k in keys]
     total = sum(vals)
@@ -116,116 +119,153 @@ def largest_remainder(values: dict[str, float], n: int) -> dict[str, int]:
         return {k: 0 for k in keys}
     quotas = [v * n / total for v in vals]
     base = [math.floor(q) for q in quotas]
-    left = n - sum(base)
     order = sorted(range(len(keys)), key=lambda i: (-(quotas[i] - base[i]), -vals[i], i))
-    for i in order[:left]:
+    for i in order[: n - sum(base)]:
         base[i] += 1
     return dict(zip(keys, base))
 
 
-def _value(rec: dict, spec: dict) -> float | None:
-    """Sum of a category's lines (male + female when `female`), or None if any line is missing."""
-    total = 0.0
-    for sign, lines in ((1, spec["plus"]), (-1, spec["minus"])):
-        for l in lines:
-            for off in ([0, spec["female"]] if spec["female"] else [0]):
-                v = rec.get(f"{spec['table']}_{l + off:03d}")
-                if v is None:
-                    return None
-                total += sign * v
-    return max(total, 0.0)
-
-
-def row(rec: dict | None, name: str) -> dict | None:
-    if not rec:
-        return None
-    total = rec.get(TOTALS[name])
-    if not total or total <= 0:
-        return None
-    counts = {}
-    for g in GROUPS[name]:
-        v = _value(rec, g["_spec"])
-        if v is None:
-            return None
-        counts[g["key"]] = round(v)
-    out = {"total": round(total), "counts": counts,
-           "shares": {k: round(v / total, 3) for k, v in counts.items()}}
-    if name in FIGURES:
-        out["figures"] = largest_remainder(counts, FIGURES[name])
-    if name == "age":
-        med = rec.get("B01002_001")
-        out["median"] = round(med, 1) if med is not None else None
-    if name == "education":
-        out["bachelors_plus"] = round((counts["bachelors"] + counts["graduate"]) / total, 4)
-    if name == "nativity":
-        out["foreign_born"] = out["shares"]["foreign_born"]
-        out["born_in_state"] = out["shares"]["born_in_state"]
+def group_counts(row_def: dict, rec: dict | None) -> dict:
+    """{group key: count or None}: the sum of the group's parts; None when any part is not published."""
+    out = {}
+    for g in row_def["groups"]:
+        vals = [(rec or {}).get(p) for p in g["_parts"]]
+        out[g["key"]] = None if any(v is None for v in vals) else sum(vals)
     return out
 
 
-def specialists(r: dict, nat: dict) -> list[dict]:
-    hi, lo = [], []
-    for name in GROUPS:
-        a, b = r.get(name), nat.get(name)
+def make_row(row_def: dict, counts: dict, total: int | None) -> dict | None:
+    """A row from group counts and the published total. None when there is no total or no group at all."""
+    if not total or total <= 0 or all(v is None for v in counts.values()):
+        return None
+    withheld = [k for k, v in counts.items() if v is None]
+    row = {
+        "total": total,
+        "complete": not withheld,
+        "withheld": withheld,
+        "counts": dict(counts),
+        "shares": {k: None if v is None else round(v / total, 4) for k, v in counts.items()},
+        "figures": largest_remainder(counts, row_def["figures"]) if not withheld else None,
+    }
+    return row
+
+
+def row_total(row_def: dict, rec: dict | None, counts: dict) -> int | None:
+    """The published total of the row's universe: jobs (A-U), population, households; for education the three levels' sum."""
+    rec = rec or {}
+    rid = row_def["id"]
+    if rid == "education":
+        return None if any(v is None for v in counts.values()) else sum(counts.values())
+    return rec.get({"work": "total", "age": "population", "origin": "population", "households": "households"}[rid])
+
+
+def build_rows(recs: dict) -> dict:
+    """{row id: row or None} from {row id: raw record}."""
+    out = {}
+    for rd in ROWS:
+        rec = recs.get(rd["id"])
+        counts = group_counts(rd, rec)
+        out[rd["id"]] = make_row(rd, counts, row_total(rd, rec, counts))
+    return out
+
+
+def one_in(share: float | None) -> dict | None:
+    """'1 in 7', '3 in 10' (the City View's wording): {text, plural}."""
+    if share is None:
+        return None
+    if share <= 0:
+        return {"text": "none", "plural": True}
+    if share < 0.001:
+        return {"text": "fewer than 1 in 1,000", "plural": False}
+    if share >= 0.3:
+        k = round(share * 10)
+        return {"text": "nearly all", "plural": True} if k >= 10 else {"text": f"{k} in 10", "plural": k != 1}
+    return {"text": f"1 in {round(1 / share):,}", "plural": False}
+
+
+def ratios(rows: dict, nat: dict) -> list[dict]:
+    """Every group of every row with its share, the national share and their ratio (rows or groups without both are skipped)."""
+    out = []
+    for rd in ROWS:
+        a, b = rows.get(rd["id"]), nat.get(rd["id"])
         if not a or not b:
             continue
-        for k, n in a["counts"].items():
-            s, ns = n / a["total"], b["counts"][k] / b["total"]
-            if not ns or (s < MIN_SHARE and ns < MIN_SHARE):
+        for g in rd["groups"]:
+            s, ns = a["shares"].get(g["key"]), b["shares"].get(g["key"])
+            if s is None or not ns:
                 continue
-            ratio = s / ns
-            item = {"row": name, "key": k, "share": round(s, 3), "national": round(ns, 3), "ratio": round(ratio, 2)}
-            if ratio >= SPECIALIST_HIGH:
-                hi.append(item)
-            elif ratio <= SPECIALIST_LOW:
-                lo.append(item)
+            out.append({"row": rd["id"], "key": g["key"], "share": s, "national": ns, "ratio": round(s / ns, 2)})
+    return out
+
+
+def specialists(rows: dict, nat: dict) -> list[dict]:
+    hi, lo = [], []
+    for r in ratios(rows, nat):
+        if r["share"] < MIN_SHARE and r["national"] < MIN_SHARE:
+            continue
+        if r["ratio"] >= SPECIALIST_HIGH:
+            hi.append(r)
+        elif r["ratio"] <= SPECIALIST_LOW:
+            lo.append(r)
     hi.sort(key=lambda x: -x["ratio"])
     lo.sort(key=lambda x: x["ratio"])
     return hi[:MAX_HIGH] + lo[:MAX_LOW]
 
 
-def full_row(rec: dict | None, nat: dict | None, reliable: bool) -> dict | None:
-    parts = {name: row(rec, name) for name in GROUPS}
-    if all(v is None for v in parts.values()):
+def standout(rows: dict, nat: dict, city_name: str) -> dict | None:
+    """The row-group where the city differs most from the nation: the highest ratio among groups with a city share of at least
+    STANDOUT_MIN_SHARE, if that ratio is at least STANDOUT_MIN_RATIO. Ties go to the larger share. None when no group qualifies."""
+    cands = [r for r in ratios(rows, nat) if r["share"] >= STANDOUT_MIN_SHARE and r["ratio"] >= STANDOUT_MIN_RATIO]
+    if not cands:
         return None
-    if nat is not None:
-        parts["specialists"] = specialists(parts, nat)
-    parts["reliable"] = reliable
-    return parts
+    best = max(cands, key=lambda r: (r["ratio"], r["share"]))
+    rd = ROW_BY_ID[best["row"]]
+    g = next(x for x in rd["groups"] if x["key"] == best["key"])
+    a, n = one_in(best["share"]), one_in(best["national"])
+    verb = g["phrase"][1 if a["plural"] else 0]
+    lead = a["text"][0].upper() + a["text"][1:]
+    text = f"{lead} {rd['noun'][1]} in {city_name} {verb}, against {n['text']} nationally"
+    return {**best, "label": g["label"], "text": text}
 
 
 def build() -> None:
-    acs = load_interim("acs_1yr")
-    cities = json.loads((WEB_DATA / "cities.json").read_text())
-    nat_rec = acs["geos"].get(NATION)
-    national = full_row(nat_rec, None, True)
-    if national is None:
-        raise ValueError("acs_1yr has no national row for the citizen tables (run: pipeline fetch acs_1yr)")
-    national.pop("reliable", None)
-    national["specialists"] = []
+    bev = load_interim("cbs_bevolking")["regions"]
+    jobs = load_interim("cbs_banen_sbi")
+    edu = load_interim("cbs_opleiding")
+    cities = json.loads((WEB_DATA / "cities.json").read_text(encoding="utf-8"))
+
+    def recs(code: str) -> dict:
+        b = bev.get(code, {})
+        return {"work": jobs["regions"].get(code), "age": b.get("2026"), "origin": b.get("2026"), "households": b.get("2025"),
+                "education": edu["nation"] if code == NATION else edu["regions"].get(code)}
+
+    national = build_rows(recs(NATION))
     out = {}
     for c in cities:
-        out[c["id"]] = full_row(acs["cbsa"].get(c["id"]), national, bool(c.get("metro")))
-    groups = {name: [{k: v for k, v in g.items() if k != "_spec"} for g in gs] for name, gs in GROUPS.items()}
-    year = acs.get("year")
+        rows = build_rows(recs(c["id"]))
+        if all(v is None for v in rows.values()):
+            out[c["id"]] = None
+            continue
+        he = rows["education"]["shares"]["high"] if rows["education"] else None
+        out[c["id"]] = {
+            **rows,
+            "aged65": rows["age"]["shares"]["elder"] if rows["age"] else None,
+            "born_abroad": (None if not rows["origin"] else round(1 - rows["origin"]["shares"]["born_nl"], 4)),
+            "higher_education": he,
+            "specialists": specialists(rows, national),
+            "standout": standout(rows, national, c["name"]),
+        }
     doc = {
-        "version": 1,
-        "vintage": acs.get("vintage") or f"ACS {year} 1-year",
-        "year": year,
-        "sources": ["acs_1yr"],
-        "figures": dict(FIGURES),
-        "rows": dict(ROW_LABELS),
-        "groups": groups,
-        "rule": {
-            "specialist_high": SPECIALIST_HIGH, "specialist_low": SPECIALIST_LOW, "min_share": MIN_SHARE,
-            "max_high": MAX_HIGH, "max_low": MAX_LOW,
-            "text": f"Figures are rounded with the largest-remainder method so each row adds up exactly. A "
-                    f"specialist is a category whose share is at least {SPECIALIST_HIGH:g}× or at most "
-                    f"{SPECIALIST_LOW:g}× the national share (categories under {MIN_SHARE:.0%} both here and "
-                    f"nationally are skipped); up to {MAX_HIGH} over- and {MAX_LOW} under-represented are listed. Micropolitan areas are marked unreliable: their 1-year margins "
-                    f"of error are large. Commute shares are of workers, not of all residents.",
-        },
-        "national": national,
+        "version": 3,
+        "vintage": f"CBS: jobs {jobs['period_label']}, age and origin 1 January 2026, households 1 January 2025, education 2024",
+        "sources": ["cbs_bevolking", "cbs_banen_sbi", "cbs_opleiding"],
+        "rows": [{k: v for k, v in rd.items() if k != "groups"} for rd in ROWS],
+        "groups": {rd["id"]: [{k: v for k, v in g.items() if not k.startswith("_")} for g in rd["groups"]] for rd in ROWS},
+        "rule": {"specialist_high": SPECIALIST_HIGH, "specialist_low": SPECIALIST_LOW, "min_share": MIN_SHARE, "max_high": MAX_HIGH,
+                 "max_low": MAX_LOW, "standout_min_share": STANDOUT_MIN_SHARE, "standout_min_ratio": STANDOUT_MIN_RATIO, "text": RULE_TEXT},
+        "national": {**national, "aged65": national["age"]["shares"]["elder"],
+                     "born_abroad": round(1 - national["origin"]["shares"]["born_nl"], 4),
+                     "higher_education": national["education"]["shares"]["high"]},
         "cities": out,
     }
     write_web("citizens.json", doc)
@@ -234,26 +274,31 @@ def build() -> None:
 # ---------------------------------------------------------------------------------------------- check
 
 
-def _check_row(cid: str, r: dict, bad) -> None:
-    for name in GROUPS:
-        if name not in r:
-            bad(f"{cid}: missing row {name!r}")
-            continue
-        v = r[name]
-        if v is None:
-            continue
-        keys = [g["key"] for g in GROUPS[name]]
-        if list(v.get("counts", {})) != keys or list(v.get("shares", {})) != keys:
-            bad(f"{cid}: {name} categories differ from groups")
-            continue
-        if any(x is None or x < 0 for x in v["counts"].values()):
-            bad(f"{cid}: {name} has negative or null counts")
-        if abs(sum(v["counts"].values()) - v["total"]) > max(2, 0.001 * v["total"]):
-            bad(f"{cid}: {name} counts sum {sum(v['counts'].values())} != total {v['total']}")
-        if name in FIGURES:
-            f = v.get("figures") or {}
-            if list(f) != keys or sum(f.values()) != FIGURES[name]:
-                bad(f"{cid}: {name} figures must cover every category and sum to {FIGURES[name]}")
+def check_row(cid: str, rd: dict, r: dict | None, bad) -> None:
+    if r is None:
+        return
+    keys = [g["key"] for g in rd["groups"]]
+    if list(r["counts"]) != keys or list(r["shares"]) != keys:
+        bad(f"{cid}: {rd['id']} groups differ from the catalog")
+        return
+    known = [v for v in r["counts"].values() if v is not None]
+    if any(v < 0 for v in known):
+        bad(f"{cid}: {rd['id']} has negative counts")
+    withheld = [k for k, v in r["counts"].items() if v is None]
+    if withheld != r["withheld"] or r["complete"] != (not withheld):
+        bad(f"{cid}: {rd['id']} withheld/complete disagree with the counts")
+    ssum = sum(known)
+    if r["complete"]:
+        if abs(ssum - r["total"]) > SUM_TOLERANCE * r["total"]:
+            bad(f"{cid}: {rd['id']} counts add up to {ssum} but the total is {r['total']}")
+        f = r["figures"]
+        if not f or list(f) != keys or sum(f.values()) != rd["figures"]:
+            bad(f"{cid}: {rd['id']} figures must cover every group and add up to {rd['figures']}")
+    else:
+        if r["figures"] is not None:
+            bad(f"{cid}: {rd['id']} is incomplete but has figures")
+        if ssum > r["total"] * (1 + SUM_TOLERANCE):
+            bad(f"{cid}: {rd['id']} published counts exceed the total")
 
 
 def check(web_dir: Path) -> list[tuple[str, str]]:
@@ -264,66 +309,65 @@ def check(web_dir: Path) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     bad = lambda m: out.append(("FAIL", f"citizens.json: {m}"))  # noqa: E731
     try:
-        doc = json.loads(p.read_text())
+        doc = json.loads(p.read_text(encoding="utf-8"))
     except ValueError as exc:
         return [("FAIL", f"citizens.json: invalid JSON ({exc})")]
     if not isinstance(doc, dict):
         return [("FAIL", "citizens.json: top level is not an object")]
-    for k in ("version", "vintage", "year", "sources", "figures", "groups", "national", "cities"):
+    for k in ("version", "vintage", "sources", "rows", "groups", "rule", "national", "cities"):
         if k not in doc:
             bad(f"missing key {k!r}")
     if out:
         return out
+    if doc["version"] != 3:
+        bad(f"version {doc['version']!r} != 3")
     sp = web_dir / "sources.json"
-    if sp.exists() and isinstance(doc["sources"], list):
+    if sp.exists():
         try:
-            known = {x.get("id") for x in json.loads(sp.read_text()) if isinstance(x, dict)}
+            known = {x.get("id") for x in json.loads(sp.read_text(encoding="utf-8")) if isinstance(x, dict)}
+            if set(doc["sources"]) - known:
+                out.append(("WARN", f"citizens.json: sources missing from sources.json: {sorted(set(doc['sources']) - known)}"))
         except (ValueError, AttributeError):
-            known = None
-        if known is not None and set(doc["sources"]) - known:
-            out.append(("WARN", f"citizens.json: sources missing from sources.json: {sorted(set(doc['sources']) - known)}"))
-    if doc["version"] != 1:
-        bad(f"version {doc['version']!r} != 1")
-    if doc["figures"] != FIGURES:
-        bad(f"figures {doc['figures']} != {FIGURES}")
-    for name, gs in GROUPS.items():
-        got = [g.get("key") for g in doc["groups"].get(name, [])]
-        if got != [g["key"] for g in gs]:
-            bad(f"groups.{name} keys {got} differ from the contract")
-        for g in doc["groups"].get(name, []):
-            if not g.get("label") or not g.get("lines"):
-                bad(f"groups.{name}.{g.get('key')}: label and lines are required")
-    if not isinstance(doc["national"], dict):
-        bad("national row missing")
-    else:
-        _check_row("national", doc["national"], bad)
+            pass
+    for rd in ROWS:
+        got = [g.get("key") for g in doc["groups"].get(rd["id"], [])]
+        if got != [g["key"] for g in rd["groups"]]:
+            bad(f"groups.{rd['id']} keys {got} differ from the contract")
+        check_row("national", rd, doc["national"].get(rd["id"]), bad)
+        if doc["national"].get(rd["id"]) is None or not doc["national"][rd["id"]]["complete"]:
+            bad(f"the national {rd['id']} row must be complete")
     cities = doc["cities"] if isinstance(doc["cities"], dict) else {}
     cp = web_dir / "cities.json"
     if cp.exists():
-        try:
-            ids = {c.get("id") for c in json.loads(cp.read_text()) if isinstance(c, dict)}
-        except (ValueError, TypeError, AttributeError):
-            ids = None
-        if ids is not None:
-            if ids - set(cities):
-                bad(f"{len(ids - set(cities))} cities.json ids missing, e.g. {sorted(ids - set(cities))[:3]}")
-            if set(cities) - ids:
-                bad(f"{len(set(cities) - ids)} ids not in cities.json")
-    n_null = 0
-    row_null = {name: 0 for name in GROUPS}
+        ids = {c.get("id") for c in json.loads(cp.read_text(encoding="utf-8")) if isinstance(c, dict)}
+        if len(ids) != 40:
+            bad(f"cities.json has {len(ids)} cities, expected 40")
+        if ids - set(cities):
+            bad(f"{len(ids - set(cities))} cities.json ids missing, e.g. {sorted(ids - set(cities))[:3]}")
+        if set(cities) - ids:
+            bad(f"{len(set(cities) - ids)} ids not in cities.json")
+    null_rows = {rd["id"]: 0 for rd in ROWS}
+    incomplete = []
+    n_standout = 0
     for cid, r in cities.items():
         if r is None:
-            n_null += 1
+            bad(f"{cid}: no row at all")
             continue
-        _check_row(cid, r, bad)
-        for name in GROUPS:
-            if r.get(name) is None:
-                row_null[name] += 1
-        if not isinstance(r.get("reliable"), bool):
-            bad(f"{cid}: reliable must be a boolean")
-    if any(lv == "FAIL" for lv, _ in out[:50]):
+        for rd in ROWS:
+            check_row(cid, rd, r.get(rd["id"]), bad)
+            if r.get(rd["id"]) is None:
+                null_rows[rd["id"]] += 1
+            elif not r[rd["id"]]["complete"]:
+                incomplete.append(f"{cid} {rd['id']} ({', '.join(r[rd['id']]['withheld'])})")
+        s = r.get("standout")
+        if s is not None:
+            n_standout += 1
+            if s["share"] < STANDOUT_MIN_SHARE or s["ratio"] < STANDOUT_MIN_RATIO or not s.get("text"):
+                bad(f"{cid}: standout breaks its rule")
+    if any(lv == "FAIL" for lv, _ in out):
         return out[:50]
-    out.append(("PASS", f"citizens.json: {len(cities)} cities, {n_null} with no ACS 1-year citizen tables"))
-    out.append(("NOTE", "citizens.json: cities without a row (Census left them out): "
-                + ", ".join(f"{k} {v}" for k, v in row_null.items())))
+    out.append(("PASS", f"citizens.json: {len(cities)} cities, rows add up, figures add up; {n_standout} with a standout group"))
+    out.append(("NOTE", "citizens.json: rows left out (null): " + ", ".join(f"{k} {v}" for k, v in null_rows.items())))
+    if incomplete:
+        out.append(("NOTE", f"citizens.json: {len(incomplete)} rows with a group CBS suppresses (no figures): " + "; ".join(incomplete)))
     return out

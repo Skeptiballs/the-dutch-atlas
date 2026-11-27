@@ -1,0 +1,451 @@
+{
+ "rule": "Gold = GDP (bbp, marktprijzen) of the smallest CBS-published region containing the gemeente: the COROP-plus area (CP) if 85924NED publishes one for it, otherwise the COROP region (CR). Membership from CBS 86247NED 'Gebieden in Nederland 2026' (Code_14 COROP-plus, Code_10 COROP; a CP code counts only if it exists in 85924NED). If several of the 40 cities share one smallest region, the most populous (1 Jan 2026, 70072ned) carries the region's Gold; the others carry none of their own.",
+ "table": "85924NED",
+ "period": "2024JJ00",
+ "status": "2024 is provisional (voorlopig); 2023 is final (definitief). New figures for 2023-2025 expected December 2026.",
+ "unit": "million euro, current prices (market prices); published in 'mln euro'",
+ "retrieved": "2026-11-26",
+ "licence": "CBS StatLine CC BY 4.0",
+ "cities": [
+  {
+   "cbs_code": "GM0363",
+   "name": "Amsterdam",
+   "region_code": "CP2311",
+   "region_name": "Amsterdam",
+   "region_type": "CP",
+   "gdp_meur": 123274,
+   "gdp_meur_2023": 116391,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0599",
+   "name": "Rotterdam",
+   "region_code": "CP2910",
+   "region_name": "Rijnmond",
+   "region_type": "CP",
+   "gdp_meur": 88931,
+   "gdp_meur_2023": 84851,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0518",
+   "name": "'s-Gravenhage",
+   "region_code": "CP2601",
+   "region_name": "Aggl.'s-Gravenhage excl. Zoetermeer",
+   "region_type": "CP",
+   "gdp_meur": 48459,
+   "gdp_meur_2023": 44148,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0344",
+   "name": "Utrecht",
+   "region_code": "CP1703",
+   "region_name": "Stadsgewest Utrecht",
+   "region_type": "CP",
+   "gdp_meur": 72719,
+   "gdp_meur_2023": 66788,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0772",
+   "name": "Eindhoven",
+   "region_code": "CR36",
+   "region_name": "Zuidoost-Noord-Brabant",
+   "region_type": "CR",
+   "gdp_meur": 63116,
+   "gdp_meur_2023": 58732,
+   "carries_gold": true,
+   "shares_region_with": [
+    "Helmond"
+   ]
+  },
+  {
+   "cbs_code": "GM0014",
+   "name": "Groningen",
+   "region_code": "CR03",
+   "region_name": "Overig Groningen",
+   "region_type": "CR",
+   "gdp_meur": 25508,
+   "gdp_meur_2023": 24978,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0034",
+   "name": "Almere",
+   "region_code": "CP4001",
+   "region_name": "Almere",
+   "region_type": "CP",
+   "gdp_meur": 9778,
+   "gdp_meur_2023": 9299,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0855",
+   "name": "Tilburg",
+   "region_code": "CR34",
+   "region_name": "Midden-Noord-Brabant",
+   "region_type": "CR",
+   "gdp_meur": 26580,
+   "gdp_meur_2023": 24682,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0758",
+   "name": "Breda",
+   "region_code": "CR33",
+   "region_name": "West-Noord-Brabant",
+   "region_type": "CR",
+   "gdp_meur": 38925,
+   "gdp_meur_2023": 36303,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0268",
+   "name": "Nijmegen",
+   "region_code": "CR15",
+   "region_name": "Arnhem/Nijmegen",
+   "region_type": "CR",
+   "gdp_meur": 42101,
+   "gdp_meur_2023": 38645,
+   "carries_gold": true,
+   "shares_region_with": [
+    "Arnhem"
+   ]
+  },
+  {
+   "cbs_code": "GM0202",
+   "name": "Arnhem",
+   "region_code": "CR15",
+   "region_name": "Arnhem/Nijmegen",
+   "region_type": "CR",
+   "carries_gold": false,
+   "gold_carried_by": "Nijmegen"
+  },
+  {
+   "cbs_code": "GM0200",
+   "name": "Apeldoorn",
+   "region_code": "CR13",
+   "region_name": "Veluwe",
+   "region_type": "CR",
+   "gdp_meur": 40884,
+   "gdp_meur_2023": 37581,
+   "carries_gold": true,
+   "shares_region_with": [
+    "Ede"
+   ]
+  },
+  {
+   "cbs_code": "GM0392",
+   "name": "Haarlem",
+   "region_code": "CR21",
+   "region_name": "Agglomeratie Haarlem",
+   "region_type": "CR",
+   "gdp_meur": 10519,
+   "gdp_meur_2023": 9861,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0394",
+   "name": "Haarlemmermeer",
+   "region_code": "CP2323",
+   "region_name": "Haarlemmermeer en omgeving",
+   "region_type": "CP",
+   "gdp_meur": 32957,
+   "gdp_meur_2023": 31164,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0479",
+   "name": "Zaanstad",
+   "region_code": "CR22",
+   "region_name": "Zaanstreek",
+   "region_type": "CR",
+   "gdp_meur": 7435,
+   "gdp_meur_2023": 6989,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0307",
+   "name": "Amersfoort",
+   "region_code": "CP1702",
+   "region_name": "Stadsgewest Amersfoort",
+   "region_type": "CP",
+   "gdp_meur": 19037,
+   "gdp_meur_2023": 17875,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0153",
+   "name": "Enschede",
+   "region_code": "CR12",
+   "region_name": "Twente",
+   "region_type": "CR",
+   "gdp_meur": 33947,
+   "gdp_meur_2023": 31331,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0796",
+   "name": "'s-Hertogenbosch",
+   "region_code": "CP3510",
+   "region_name": "Stadsgewest 's-Hertogenbosch",
+   "region_type": "CP",
+   "gdp_meur": 20562,
+   "gdp_meur_2023": 19324,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0193",
+   "name": "Zwolle",
+   "region_code": "CR10",
+   "region_name": "Noord-Overijssel",
+   "region_type": "CR",
+   "gdp_meur": 22464,
+   "gdp_meur_2023": 20787,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0637",
+   "name": "Zoetermeer",
+   "region_code": "CP2602",
+   "region_name": "Zoetermeer",
+   "region_type": "CP",
+   "gdp_meur": 7193,
+   "gdp_meur_2023": 6774,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0546",
+   "name": "Leiden",
+   "region_code": "CR25",
+   "region_name": "Agglomeratie Leiden en Bollenstreek",
+   "region_type": "CR",
+   "gdp_meur": 22921,
+   "gdp_meur_2023": 20898,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0080",
+   "name": "Leeuwarden",
+   "region_code": "CR04",
+   "region_name": "Noord-Friesland",
+   "region_type": "CR",
+   "gdp_meur": 14396,
+   "gdp_meur_2023": 14034,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0935",
+   "name": "Maastricht",
+   "region_code": "CR39",
+   "region_name": "Zuid-Limburg",
+   "region_type": "CR",
+   "gdp_meur": 29225,
+   "gdp_meur_2023": 28495,
+   "carries_gold": true,
+   "shares_region_with": [
+    "Sittard-Geleen"
+   ]
+  },
+  {
+   "cbs_code": "GM0228",
+   "name": "Ede",
+   "region_code": "CR13",
+   "region_name": "Veluwe",
+   "region_type": "CR",
+   "carries_gold": false,
+   "gold_carried_by": "Apeldoorn"
+  },
+  {
+   "cbs_code": "GM0505",
+   "name": "Dordrecht",
+   "region_code": "CP3001",
+   "region_name": "Drechtsteden",
+   "region_type": "CP",
+   "gdp_meur": 15208,
+   "gdp_meur_2023": 14266,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM1783",
+   "name": "Westland",
+   "region_code": "CR27",
+   "region_name": "Delft en Westland",
+   "region_type": "CR",
+   "gdp_meur": 16905,
+   "gdp_meur_2023": 15466,
+   "carries_gold": true,
+   "shares_region_with": [
+    "Delft"
+   ]
+  },
+  {
+   "cbs_code": "GM0484",
+   "name": "Alphen aan den Rijn",
+   "region_code": "CR28",
+   "region_name": "Oost-Zuid-Holland",
+   "region_type": "CR",
+   "gdp_meur": 15681,
+   "gdp_meur_2023": 14433,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0361",
+   "name": "Alkmaar",
+   "region_code": "CR19",
+   "region_name": "Alkmaar en omgeving",
+   "region_type": "CR",
+   "gdp_meur": 11689,
+   "gdp_meur_2023": 10733,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0503",
+   "name": "Delft",
+   "region_code": "CR27",
+   "region_name": "Delft en Westland",
+   "region_type": "CR",
+   "carries_gold": false,
+   "gold_carried_by": "Westland"
+  },
+  {
+   "cbs_code": "GM0114",
+   "name": "Emmen",
+   "region_code": "CR08",
+   "region_name": "Zuidoost-Drenthe",
+   "region_type": "CR",
+   "gdp_meur": 6984,
+   "gdp_meur_2023": 6481,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0150",
+   "name": "Deventer",
+   "region_code": "CR11",
+   "region_name": "Zuidwest-Overijssel",
+   "region_type": "CR",
+   "gdp_meur": 8054,
+   "gdp_meur_2023": 7484,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0983",
+   "name": "Venlo",
+   "region_code": "CR37",
+   "region_name": "Noord-Limburg",
+   "region_type": "CR",
+   "gdp_meur": 16573,
+   "gdp_meur_2023": 15551,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0794",
+   "name": "Helmond",
+   "region_code": "CR36",
+   "region_name": "Zuidoost-Noord-Brabant",
+   "region_type": "CR",
+   "carries_gold": false,
+   "gold_carried_by": "Eindhoven"
+  },
+  {
+   "cbs_code": "GM0439",
+   "name": "Purmerend",
+   "region_code": "CP2322",
+   "region_name": "Edam-Volendam en omgeving",
+   "region_type": "CP",
+   "gdp_meur": 4735,
+   "gdp_meur_2023": 4428,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0362",
+   "name": "Amstelveen",
+   "region_code": "CP2321",
+   "region_name": "Overig Agglomeratie Amsterdam",
+   "region_type": "CP",
+   "gdp_meur": 14320,
+   "gdp_meur_2023": 13605,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM0828",
+   "name": "Oss",
+   "region_code": "CP3520",
+   "region_name": "Overig Noordoost-Noord-Brabant",
+   "region_type": "CP",
+   "gdp_meur": 22445,
+   "gdp_meur_2023": 20730,
+   "carries_gold": true,
+   "shares_region_with": [
+    "Land van Cuijk"
+   ]
+  },
+  {
+   "cbs_code": "GM0402",
+   "name": "Hilversum",
+   "region_code": "CR24",
+   "region_name": "Het Gooi en Vechtstreek",
+   "region_type": "CR",
+   "gdp_meur": 13019,
+   "gdp_meur_2023": 12349,
+   "carries_gold": true,
+   "shares_region_with": []
+  },
+  {
+   "cbs_code": "GM1982",
+   "name": "Land van Cuijk",
+   "region_code": "CP3520",
+   "region_name": "Overig Noordoost-Noord-Brabant",
+   "region_type": "CP",
+   "carries_gold": false,
+   "gold_carried_by": "Oss"
+  },
+  {
+   "cbs_code": "GM1883",
+   "name": "Sittard-Geleen",
+   "region_code": "CR39",
+   "region_name": "Zuid-Limburg",
+   "region_type": "CR",
+   "carries_gold": false,
+   "gold_carried_by": "Maastricht"
+  },
+  {
+   "cbs_code": "GM1963",
+   "name": "Hoeksche Waard",
+   "region_code": "CP2920",
+   "region_name": "Overig Groot-Rijnmond",
+   "region_type": "CP",
+   "gdp_meur": 8519,
+   "gdp_meur_2023": 8013,
+   "carries_gold": true,
+   "shares_region_with": []
+  }
+ ]
+}

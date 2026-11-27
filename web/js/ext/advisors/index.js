@@ -1,4 +1,6 @@
-// Advisors: Civ-style exploration dashboards docked beside the map, linked both ways with it.
+// Advisors: Civ-style exploration dashboards docked beside the map, linked both ways with it (NOTES §19). Five Dutch
+// advisors and the Explorer; usaciv's Military, Commerce, Culture and Knowledge advisors are gone (no military in the
+// product; no honest Dutch data for the others' charts).
 //
 //   app mode "advisor", params {id, ...}  (id = an advisor id, or none for the council picker)
 //   URL hash: #advisor=<id> ("council" for the picker)
@@ -14,24 +16,19 @@ import { esc, el } from "./core/util.js";
 import { icon } from "../../ui/icon.js";
 
 export const ADVISORS = [
-  { id: "energy", name: "Energy & Resources", role: "Minister of Power", color: "#d98a2b", dark: "#3a1f08", blurb: "Where the power comes from, and what lies underground.", load: () => import("./views/energy.js") },
-  { id: "economy", name: "Economy", role: "Treasurer", color: "#c9a43a", dark: "#3a2c08", blurb: "Who makes what: GDP by industry and the metros that lead it.", load: () => import("./views/economy.js") },
-  { id: "people", name: "People", role: "Keeper of the Census", color: "#c46a4f", dark: "#3a140c", blurb: "Where people live, where they are moving, how old and how new.", load: () => import("./views/people.js") },
-  { id: "prosperity", name: "Prosperity & Housing", role: "Steward of the Hearth", color: "#3f9c82", dark: "#082a22", blurb: "Incomes, home prices, rents and who is being left behind.", load: () => import("./views/prosperity.js") },
-  { id: "knowledge", name: "Knowledge", role: "Royal Scholar", color: "#4a86d6", dark: "#0a1c3a", blurb: "Degrees, broadband and the science workforce.", load: () => import("./views/knowledge.js") },
-  { id: "land", name: "Land", role: "Surveyor General", color: "#6e9a3c", dark: "#18280a", blurb: "Forest, farmland, desert and city: what covers the country.", load: () => import("./views/land.js") },
-  { id: "military", name: "Military", role: "General", color: "#8796ab", dark: "#141b26", blurb: "Bases and ranges, troops and defense dollars by state, and where veterans live.", load: () => import("./views/military.js") },
-  { id: "commerce", name: "Commerce", role: "Master of Trade", color: "#2fa4b8", dark: "#062630", blurb: "The great freight routes between metros, and the busiest ports and airports.", load: () => import("./views/commerce.js") },
-  { id: "culture", name: "Culture", role: "Keeper of Wonders", color: "#c25b9a", dark: "#2e0c22", blurb: "Wonders of the land, faith and wellbeing, and the disasters places endure.", load: () => import("./views/culture.js") },
-  { id: "explorer", name: "Explorer", role: "Cartographer", color: "#9a7bc9", dark: "#1e1236", blurb: "Slice and dice every number: any level, any columns, any chart.", load: () => import("./views/explorer.js") },
+  { id: "economy", name: "Economy", role: "The Treasurer", color: "#d9b45a", blurb: "Jobs and Gold: where the work is, and which cities specialise in what.", load: () => import("./views/economy.js") },
+  { id: "people", name: "People", role: "The Keeper of the Census", color: "#d48b85", blurb: "Where people live, which towns grow, how old they are and where they were born.", load: () => import("./views/people.js") },
+  { id: "housing", name: "Housing & Prosperity", role: "The Steward of the Hearth", color: "#c98a6a", blurb: "Incomes, what a home is worth, who owns one, and who lives on a low income.", load: () => import("./views/housing.js") },
+  { id: "energy", name: "Energy & Resources", role: "The Master of the Mills", color: "#8fa9b8", blurb: "Power stations, wind at sea and on land, gas and salt, and the quakes the gas left behind.", load: () => import("./views/energy.js") },
+  { id: "land", name: "Land", role: "The Dike Reeve", color: "#8fae7a", blurb: "Water, height against NAP and what covers the land, province by province.", load: () => import("./views/land.js") },
+  { id: "explorer", name: "Explorer", role: "The Cartographer", color: "#86a8a3", blurb: "Any figure of the 342 gemeenten, the 40 cities and the 12 provinces, as a table and a chart.", load: () => import("./views/explorer.js") },
 ];
 const byId = new Map(ADVISORS.map((a) => [a.id, a]));
 // The council picker groups its advisors (any advisor not listed here is added to the last group).
 const COUNCIL = (() => {
   const g = [
-    { label: "Wealth and work", ids: ["economy", "prosperity", "commerce", "energy"] },
-    { label: "People and land", ids: ["people", "knowledge", "culture", "land"] },
-    { label: "Defense", ids: ["military"] },
+    { label: "Wealth and work", ids: ["economy", "housing", "energy"] },
+    { label: "People and land", ids: ["people", "land"] },
     { label: "Your own questions", ids: ["explorer"] },
   ];
   const listed = new Set(g.flatMap((x) => x.ids));
@@ -88,7 +85,7 @@ export function install(app) {
     root.innerHTML = `
       <div class="adv-grip" aria-hidden="true"></div>
       <header class="adv-head">
-        <button type="button" class="adv-council-btn" data-adv="council" title="All advisors">${icon("g-people", "👥", { size: 14 })}<span>Council</span></button>
+        <button type="button" class="adv-council-btn" data-adv="council" title="All advisors">${icon("g-people", "👥", { size: 15 })}<span>Council</span></button>
         <nav class="adv-tabs" role="tablist" aria-label="Advisors">${ADVISORS.map((a) => `<button type="button" role="tab" data-adv="${a.id}" aria-selected="false" title="${esc(`${a.name}: ${a.role}`)}" style="--adv:${a.color}">${emblem(a, 30)}<span class="sr-only">${esc(a.name)}</span></button>`).join("")}</nav>
         <button type="button" class="icon-btn adv-close" aria-label="Close the advisors (Esc)" title="Close (Esc)">${icon("close", "✕", { size: 12 })}</button>
       </header>
@@ -142,7 +139,7 @@ export function install(app) {
     const adv = id ? byId.get(id) : null;
     current = adv ? adv.id : "council";
     if (adv) lastId = adv.id;
-    root.style.setProperty("--adv", adv?.color || "#c9a45c");
+    root.style.setProperty("--adv", adv?.color || "#d9b45a");
     root.querySelectorAll(".adv-tabs [role=tab]").forEach((b) => {
       const on = b.dataset.adv === current;
       b.setAttribute("aria-selected", String(on));
@@ -164,7 +161,7 @@ export function install(app) {
       main.querySelectorAll(".adv-card").forEach((c) => c.addEventListener("click", () => switchTo(c.dataset.adv)));
       return;
     }
-    main.innerHTML = `${titleHtml(adv)}<div class="adv-body"><div class="adv-loading">The ${esc(adv.role.toLowerCase())} is gathering the figures…</div></div>`;
+    main.innerHTML = `${titleHtml(adv)}<div class="adv-body"><div class="adv-loading">${esc(adv.role)} is gathering the figures…</div></div>`;
     let mod;
     try {
       [mod] = await Promise.all([adv.load(), ensureData()]);
@@ -245,10 +242,10 @@ export function install(app) {
 
   function councilHtml() {
     return `<div class="adv-title council"><div class="adv-titles"><div class="adv-kind">Your council</div><h2>Advisors</h2>
-      <p>Each advisor opens a dashboard on one part of the real economy. Hover anything to see it on the map; hover the map to find it in the charts; click to drill in.</p></div></div>
+      <p>Each advisor keeps a ledger on one part of the Netherlands. Hover a bar, a row or a point to see it on the map; hover the map to find it in the ledger; click to open it.</p></div></div>
       ${COUNCIL.map((g) => `<h4 class="adv-council-h">${esc(g.label)}</h4><div class="adv-council">${g.ids.map((id) => byId.get(id)).filter(Boolean).map((a) => `<button type="button" class="adv-card" data-adv="${a.id}" style="--adv:${a.color}">
         ${emblem(a, 48)}<span class="t"><span class="r">${esc(a.role)}</span><b>${esc(a.name)}</b><span class="d">${esc(a.blurb)}</span></span></button>`).join("")}</div>`).join("")}
-      <p class="adv-note pad">All figures are public data: Census ACS and population estimates, BEA GDP, BLS QCEW, EIA and MSHA site lists, USGS land cover, DoD installation and spending files, FHWA freight flows, USACE and FAA traffic, NPS visits, NSF research spending, the U.S. Religion Census, CDC PLACES, FEMA and NOAA. Each dashboard lists its sources and caveats at the bottom.</p>`;
+      <p class="adv-note pad">Every figure is public data: CBS StatLine (inhabitants, jobs, GDP, income, homes, education), the RIVM health monitor, KNMI earthquakes, AHN heights, NBBG land use and the mapped sites of Wikidata, TNO, Rijkswaterstaat and RIVM. A figure that is not published is left out, never estimated. Each ledger lists its sources and caveats at the bottom.</p>`;
   }
 
   // --- map → dashboard --------------------------------------------------------------------------------------------
@@ -331,7 +328,7 @@ export function install(app) {
     get: () => (app.mode === "advisor" ? current || "council" : null),
     set(v) {
       if (v) {
-        const id = byId.has(v) ? v : null;
+        const id = byId.has(v) ? v : v === "prosperity" ? "housing" : null;
         if (app.mode !== "advisor" || (id || "council") !== current) app.setMode("advisor", { id });
       } else if (app.mode === "advisor") app.setMode(null);
     },

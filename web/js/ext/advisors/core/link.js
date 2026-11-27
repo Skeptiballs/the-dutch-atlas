@@ -8,9 +8,11 @@
 import { fin, withAlpha } from "./util.js";
 import { mapArea, frameBox, frameIfHidden } from "./frame.js";
 
-const HOVER_COLOR = "#fff3c4";
-const GOLD = "#ffd36a";
-const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+// The dashboards' marks on the map, in the atlas's ink and vermilion.
+const HOVER_COLOR = "#a8432a";
+const GOLD = "#a8432a";
+// The breathing shorelines are the map's only ambient motion (NOTES §5), so the beacon always rests on its still frame.
+const reduceMotion = () => true;
 // The beacon pulses (1.4 s each) for a couple of rounds after the hovered thing changes, then rests on the still
 // frame (the reduced-motion one, p = 0.35), so an idle map draws nothing.
 const PULSE_MS = 1400;
@@ -29,7 +31,7 @@ export function createLinker(app) {
   };
 
   // --- the hover beacon ------------------------------------------------------------------------------------------
-  // A hovered county can be a handful of pixels across, and a hovered place can sit under the dock. While the
+  // A hovered gemeente can be a single hex, and a hovered place can sit under the dock. While the
   // dashboard hovers something, a pulsing gold ring (≥ 10 css px) marks its centre with its name; when the centre is
   // outside the free map area, an arrow on the area's edge points to it instead.
   function syncBeacon() {
@@ -84,7 +86,7 @@ export function createLinker(app) {
     const inset = 22;
     const inside = cx >= area.x0 + 4 && cx <= area.x1 - 4 && cy >= area.y0 + 4 && cy <= area.y1 - 4;
     ctx.save();
-    ctx.font = "600 12px -apple-system, 'Segoe UI', system-ui, sans-serif";
+    ctx.font = '13px "IM Fell English SC", Georgia, serif';
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
     if (inside) {
@@ -94,23 +96,23 @@ export function createLinker(app) {
         const p = reduceMotion() ? 0.35 : pulse;
         // glow
         const g = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r * 2.1);
-        g.addColorStop(0, "rgba(255,211,106,.28)");
-        g.addColorStop(1, "rgba(255,211,106,0)");
+        g.addColorStop(0, "rgba(168,67,42,.14)");
+        g.addColorStop(1, "rgba(168,67,42,0)");
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.arc(cx, cy, r * 2.1, 0, Math.PI * 2); ctx.fill();
         // expanding pulse
         ctx.beginPath(); ctx.arc(cx, cy, r + p * r * 1.3, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255,211,106,${(0.85 * (1 - p)).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(168,67,42,${(0.7 * (1 - p)).toFixed(3)})`;
         ctx.lineWidth = 2;
         ctx.stroke();
         // ring
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(12,8,2,.9)"; ctx.lineWidth = 5; ctx.stroke();
-        ctx.strokeStyle = GOLD; ctx.lineWidth = 2.2; ctx.stroke();
+        ctx.strokeStyle = "rgba(244,234,208,.95)"; ctx.lineWidth = 5; ctx.stroke();
+        ctx.strokeStyle = GOLD; ctx.lineWidth = 2; ctx.stroke();
         // centre dot
         ctx.beginPath(); ctx.arc(cx, cy, 2.6, 0, Math.PI * 2);
-        ctx.fillStyle = "#fff3c4"; ctx.fill();
-        ctx.strokeStyle = "rgba(12,8,2,.9)"; ctx.lineWidth = 1.2; ctx.stroke();
+        ctx.fillStyle = "#f6ecd2"; ctx.fill();
+        ctx.strokeStyle = "#3b2b1c"; ctx.lineWidth = 1.2; ctx.stroke();
         if (t.label) label(ctx, t.label, cx, cy - r - 12, area);
       } else if (t.label) label(ctx, t.label, cx, Math.max(area.y0 + 14, sy0 - 12), area);
     } else if (t.label) {
@@ -124,7 +126,7 @@ export function createLinker(app) {
       ctx.beginPath();
       ctx.moveTo(12, 0); ctx.lineTo(-7, -9); ctx.lineTo(-3, 0); ctx.lineTo(-7, 9); ctx.closePath();
       ctx.fillStyle = GOLD;
-      ctx.strokeStyle = "rgba(12,8,2,.9)";
+      ctx.strokeStyle = "rgba(244,234,208,.95)";
       ctx.lineWidth = 2.5;
       ctx.stroke();
       ctx.fill();
@@ -139,9 +141,9 @@ export function createLinker(app) {
     const ly = Math.max(area.y0 + 10, Math.min(area.y1 - 10, y));
     ctx.textAlign = "center";
     ctx.lineWidth = 4;
-    ctx.strokeStyle = "rgba(10,8,4,.92)";
+    ctx.strokeStyle = "rgba(244,234,208,.96)";
     ctx.strokeText(text, lx, ly);
-    ctx.fillStyle = "#fff3c4";
+    ctx.fillStyle = "#2d2014";
     ctx.fillText(text, lx, ly);
   }
 
@@ -218,7 +220,7 @@ export function createBubbles(app, id, opts = {}) {
         ctx.arc(it.x, it.y, r, 0, Math.PI * 2);
         ctx.fillStyle = withAlpha(it.color, faded ? 0.12 : o.alpha);
         ctx.fill();
-        ctx.strokeStyle = faded ? "rgba(20,14,6,.35)" : "rgba(20,14,6,.85)";
+        ctx.strokeStyle = faded ? "rgba(59,43,28,.3)" : "rgba(59,43,28,.85)";
         ctx.stroke();
         if (!faded && rpx > 7) {
           ctx.beginPath();
@@ -233,7 +235,7 @@ export function createBubbles(app, id, opts = {}) {
           const r = radius(it) / s;
           ctx.beginPath();
           ctx.arc(it.x, it.y, r + 3 / s, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(10,8,4,.9)";
+          ctx.strokeStyle = "rgba(244,234,208,.95)";
           ctx.lineWidth = 4.5 / s;
           ctx.stroke();
           ctx.strokeStyle = HOVER_COLOR;

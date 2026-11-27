@@ -672,7 +672,7 @@ const RAW = {
     paths: [
       F('M9.2 2.4h5.6l-1.8 3.4c4.6 1.2 7.8 5.4 7.8 10 0 4.2-3.6 6.2-8.8 6.2S3.2 20 3.2 15.8c0-4.6 3.2-8.8 7.8-10Z'),
       D('M9.4 6.2h5.2', 1.2),
-      D('M14.3 11.4c-.5-.9-1.4-1.3-2.5-1.3-1.4 0-2.3.7-2.3 1.7s1 1.5 2.3 1.8 2.4.8 2.4 1.9-1 1.8-2.4 1.8c-1.2 0-2.1-.5-2.6-1.4M11.8 9v9.4', 1.3),
+      D('M15.4 10.6c-.7-.7-1.6-1.1-2.6-1.1-2.2 0-3.8 1.9-3.8 4.6s1.6 4.6 3.8 4.6c1 0 1.9-.4 2.6-1.1M7.4 13.2h5.6M7.4 15.2h5', 1.3), // euro sign (was a dollar sign)
     ],
   },
   'd-industrial-zone': {
@@ -902,10 +902,92 @@ const RAW = {
       S('M8.4 12C4.4 11.6 2 8.4 2.6 3.6', 1.6),
     ],
   },
+
+  // ---- The Dutch Atlas (phase 4): resources, wonders and hubs, drawn for the ink-and-paper badge (drawIcon atlas)
+  // One family: plain silhouettes that read in iron-gall ink at 11-24 px; the badge supplies the tint.
+  'r-power_plant': { bg: '#b9a98a', paths: [F(BOLT(0, -1, 1.75))] },
+  'r-gas_field': {
+    bg: '#8fb3b9',
+    paths: [
+      F('M12.4 2c.28 2.52 4.13 4.34 4.13 8.68a4.55 4.55 0 0 1-9.1 0c0-2.24 1.26-3.78 2.17-4.62-.07 1.54.56 2.52 1.4 2.8-.42-2.52.21-4.97 1.4-6.86Z'),
+      S('M2.6 18.4q2.35-1.5 4.7 0t4.7 0 4.7 0 4.7 0', 1.9),
+      TS('M2.6 22q2.35-1.5 4.7 0t4.7 0 4.7 0 4.7 0', 1.6),
+    ],
+  },
+  'r-salt': {
+    bg: '#c8cfd0',
+    paths: [
+      T(poly([[12, 2.8], [20.6, 7.6], [12, 12.4], [3.4, 7.6]])),
+      F(poly([[3.4, 7.6], [12, 12.4], [12, 21.6], [3.4, 16.8]])),
+      S(poly([[20.6, 7.6], [20.6, 16.8], [12, 21.6], [12, 12.4]]), 1.6),
+    ],
+  },
+  'r-wind_onshore': {
+    bg: '#9cb98a',
+    paths: [
+      S('M8.4 22.2h7.2', 1.6),
+      F('M11.25 22.2l.4-12.8h.7l.4 12.8Z'),
+      ...[8, 128, 248].map((a) => F(poly(rot([[-0.5, 0.3], [-0.2, -8.6], [0.9, -6.6], [1.5, -3.4], [1.1, -0.6]], 12, 9, a)))),
+      F(circle(12, 9, 1.5)),
+    ],
+  },
+  'r-windmill': {
+    bg: '#e0c46a',
+    paths: [
+      F(poly([[8.4, 22.2], [10, 11.6], [12, 9.8], [14, 11.6], [15.6, 22.2]]) + 'M11 22.2v-3.6h2v3.6Z'),
+      S('M5.2 3.2L18.8 16.8M18.8 3.2L5.2 16.8', 1.1),
+      ...[45, 135, 225, 315].map((a) => F(poly(rot([[2.6, 0.3], [9.4, 0.3], [9.4, 2.5], [2.6, 2.5]], 12, 10, a)))),
+      F(circle(12, 10, 1.3)),
+    ],
+  },
+  'w-heritage': {
+    bg: '#d38c80',
+    paths: [
+      F(poly([[12, 2.4], [22, 8], [2, 8]])),
+      F('M3.2 9.2h17.6v1.7H3.2Z'),
+      F('M4.6 12h2.5v7H4.6Z' + 'M9 12h2.5v7H9Z' + 'M12.5 12H15v7h-2.5Z' + 'M16.9 12h2.5v7h-2.5Z'),
+      F('M2.4 19.8h19.2v2.4H2.4Z'),
+      D('M8.2 6.6h7.6', 0.9),
+    ],
+  },
+  'w-nature': {
+    bg: '#8fae7a',
+    paths: [
+      F(circle(12, 7.4, 5)), F(circle(7.2, 11.2, 3.9)), F(circle(16.8, 11.2, 3.9)), F(circle(12, 12.4, 4)),
+      F('M10.9 13h2.2v9h-2.2Z'),
+      S('M6.6 22.2h10.8', 1.6),
+    ],
+  },
+  'w-book': {
+    bg: '#8fa9b8',
+    paths: [
+      F('M11.4 6.4C9 4.6 5.6 4.2 2 4.8v13.8c3.6-.6 7-.2 9.4 1.6Z'),
+      F('M12.6 6.4c2.4-1.8 5.8-2.2 9.4-1.6v13.8c-3.6-.6-7-.2-9.4 1.6Z'),
+      D('M4.2 8.6c2-.2 3.8.1 5.4 1M4.2 11.6c2-.2 3.8.1 5.4 1M4.2 14.6c2-.2 3.8.1 5.4 1M14.4 9.6c1.6-.9 3.4-1.2 5.4-1M14.4 12.6c1.6-.9 3.4-1.2 5.4-1M14.4 15.6c1.6-.9 3.4-1.2 5.4-1', 0.9),
+    ],
+  },
+  // the water works: a dike in section holding back the sea (waves on its seaward side), not a building, so it never
+  // reads as the UNESCO temple
+  'w-works': {
+    bg: '#86a8a3',
+    paths: [
+      F(poly([[8.6, 20.8], [13.6, 6.4], [17.6, 6.4], [22.8, 20.8]])),
+      D('M13.6 6.4h4', 1),
+      S('M1.2 10.4q1.7-1.4 3.4 0t3.4 0', 1.7),
+      S('M1.2 15q1.7-1.4 3.4 0t3.4 0', 1.7),
+      TS('M1.2 19.6q1.7-1.4 3.4 0t3.4 0', 1.5),
+      S('M1.2 22.2h21.6', 1.1),
+    ],
+  },
 };
 
 // Aliases: id variants used by data files or other modules.
 export const ALIASES = {
+  'r-wind_offshore': 'r-wind_onshore',
+  'w-mill': 'r-windmill',
+  'w-university2': 'w-book',
+  'h-port': 'm-navy',
+  'h-airport': 'd-aerodrome',
   'l-people': 'pop',
   'l-density': 'pop',
   'l-degree': 'l-degrees',
@@ -1251,7 +1333,80 @@ function paintSmallMedallion(c, key, x, y, size, bgRGB, face, ring, o) {
   c.restore();
 }
 
+// ---------------------------------------------------------------- ink-and-paper badges (The Dutch Atlas, NOTES §18)
+// The atlas restyle of the medallion: a paper disc, a hand-coloured wash of the type's tint pooling at the rim, an ink
+// rule (a second hairline from 15 px, vermilion on wonders) and the glyph in iron-gall ink with its details cut in
+// paper. No metal, no gloss, no cast shadow. shape "star": the disc sits on an engraved 16-point star rim (wonders).
+// muted: no wash, a dashed rule and the glyph at half ink (a closed gas field).
+const BADGE_PAPER = [244, 234, 208];
+const BADGE_INK = [59, 43, 28];
+const BADGE_VERM = [168, 67, 42];
+function paintAtlas(c, key, x, y, size, o) {
+  const r = size / 2;
+  const tint = parseColor(o.bg || RAW[key].bg || '#d9c9a0') || BADGE_PAPER;
+  const a = o.muted ? 0.5 : 1;
+  const star = o.atlas === 'star';
+  c.save();
+  c.lineJoin = 'round';
+  if (star) {
+    c.beginPath();
+    for (let k = 0; k < 32; k++) {
+      const ang = -Math.PI / 2 + (k * Math.PI) / 16;
+      const rr = k % 2 ? r * 0.79 : k % 8 === 0 ? r : r * 0.9;
+      const px = x + rr * Math.cos(ang), py = y + rr * Math.sin(ang);
+      k ? c.lineTo(px, py) : c.moveTo(px, py);
+    }
+    c.closePath();
+    c.fillStyle = rgba(BADGE_PAPER);
+    c.fill();
+    c.lineWidth = Math.max(0.55, size * 0.028);
+    c.strokeStyle = rgba(BADGE_INK, 0.8 * a);
+    c.stroke();
+  }
+  const rd = star ? r * 0.72 : r - Math.max(0.5, size * 0.03);
+  c.beginPath();
+  c.arc(x, y, rd, 0, TAU);
+  c.fillStyle = rgba(BADGE_PAPER);
+  c.fill();
+  if (!o.muted) {
+    c.fillStyle = rgba(tint, 0.3);
+    c.fill();
+    c.save();
+    c.clip();
+    c.beginPath();
+    c.arc(x, y, rd, 0, TAU);
+    c.lineWidth = Math.max(1.6, rd * 0.36);
+    c.strokeStyle = rgba(tint, 0.38);
+    c.stroke();
+    c.restore();
+  }
+  c.beginPath();
+  c.arc(x, y, rd, 0, TAU);
+  c.lineWidth = Math.max(0.85, size * (star ? 0.045 : 0.055));
+  c.strokeStyle = rgba(BADGE_INK, 0.92 * a);
+  if (o.muted) c.setLineDash([Math.max(1.3, size * 0.11), Math.max(1.1, size * 0.08)]);
+  c.stroke();
+  c.setLineDash([]);
+  if (size >= 15 && !o.muted) {
+    c.beginPath();
+    c.arc(x, y, rd - Math.max(1.4, size * 0.085), 0, TAU);
+    c.lineWidth = Math.max(0.5, size * 0.024);
+    c.strokeStyle = star ? rgba(BADGE_VERM, 0.85) : rgba(BADGE_INK, 0.5);
+    c.stroke();
+  }
+  const gs = rd * 2 * (size >= 15 ? 0.6 : 0.7);
+  paintGlyph(c, key, x, y, gs, {
+    color: rgba(BADGE_INK, a), flat: true,
+    ink: gs >= 11 ? rgba(BADGE_PAPER, 0.92) : null, shadowColor: null, shadowOff: 0, halo: 0,
+  });
+  c.restore();
+}
+
 function paintIcon(c, key, x, y, size, o) {
+  if (o.atlas) {
+    paintAtlas(c, key, x, y, size, o);
+    return;
+  }
   if (o.medallion) {
     paintMedallion(c, key, x, y, size, o);
     return;
@@ -1284,14 +1439,14 @@ function newCanvas(w, h) {
 }
 
 function sprite(key, size, scale, o) {
-  const id = `${key}|${size}|${scale}|${o.medallion ? 1 : 0}|${o.shadow ? 1 : 0}|${o.bg || ''}|${o.ring || ''}|${o.color || ''}|${o.pips || 0}`;
+  const id = `${key}|${size}|${scale}|${o.medallion ? 1 : 0}|${o.shadow ? 1 : 0}|${o.bg || ''}|${o.ring || ''}|${o.color || ''}|${o.pips || 0}|${o.atlas || ''}|${o.muted ? 1 : 0}`;
   let sp = sprites.get(id);
   if (sp) {
     sprites.delete(id); // LRU: move to the end
     sprites.set(id, sp);
     return sp;
   }
-  const pad = Math.ceil(o.medallion ? size * 0.14 + 2 : o.shadow ? size * 0.18 + 2 : 1);
+  const pad = Math.ceil(o.atlas ? 2 : o.medallion ? size * 0.14 + 2 : o.shadow ? size * 0.18 + 2 : 1);
   const logical = size + pad * 2;
   const px = Math.max(1, Math.ceil(logical * scale));
   const canvas = newCanvas(px, px);
@@ -1328,6 +1483,8 @@ export function drawIcon(ctx, id, x, y, size, opts = {}) {
     ring: opts.ring || DEFAULT_RING,
     color: opts.color || '',
     pips: opts.pips || 0,
+    atlas: opts.atlas || '', // "round" | "star": the ink-and-paper badge (paintAtlas)
+    muted: !!opts.muted,
   };
   const t = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
   const scale = t ? Math.hypot(t.a, t.b) || 1 : 1;

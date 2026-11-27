@@ -4,14 +4,15 @@
 // Highlight: state.highlight = {cells?: Set<cell>, cities?: Set<cityId>, states?: Set<stateIdx>,
 //                              resources?: Set<itemIndex into resources.json items>, dimOthers?: bool, color?: css}
 //   * the highlighted cell group = cells ∪ every cell of the listed states
-//   * dimOthers: everything outside that group is darkened (all land, if the group is empty)
+//   * dimOthers: everything outside that group goes under a parchment veil (all land, if the group is empty), the
+//     atlas's way of stepping back (the selected province's veil in render/map.js); usaciv darkened it in slate
 //   * the group is outlined along its outer edge (a dark under-stroke, then `color`)
 //   * highlighted cities and resources get a ring in `color`
 // The derived geometry is cached per highlight object; replace the object (or call app.invalidate()) after
 // mutating its sets.
 import { hexPath } from "./map.js";
 
-const DEFAULT_COLOR = "#ffe08a";
+const DEFAULT_COLOR = "#a8432a"; // vermilion: the atlas's selection colour
 const cacheByHighlight = new WeakMap();
 let version = 0;
 
@@ -79,11 +80,11 @@ export function drawHighlight(ctx, cam, w, state, opts = {}) {
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   if (h.dimOthers) {
-    ctx.fillStyle = "rgba(6,10,18,.5)";
+    ctx.fillStyle = "rgba(239,229,200,.5)";
     ctx.fill(g.dim, "evenodd");
   }
   if (g.count) {
-    ctx.strokeStyle = "rgba(20,14,4,.8)";
+    ctx.strokeStyle = "rgba(244,234,208,.9)"; // a paper halo under the line, as the selected gemeente has
     ctx.lineWidth = 4 / s;
     ctx.stroke(g.edge);
     ctx.strokeStyle = color;
@@ -93,7 +94,7 @@ export function drawHighlight(ctx, cam, w, state, opts = {}) {
   const ring = (x, y, r) => {
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(20,14,4,.8)";
+    ctx.strokeStyle = "rgba(244,234,208,.9)";
     ctx.lineWidth = 4.5 / s;
     ctx.stroke();
     ctx.strokeStyle = color;
@@ -108,7 +109,7 @@ export function drawHighlight(ctx, cam, w, state, opts = {}) {
       if (h.dimOthers && !g.mask[city.cell]) {
         // Lift the city's own hex out of the dimming.
         hexPath(ctx, w.grid, city.cell, 1);
-        ctx.fillStyle = "rgba(255,240,200,.08)";
+        ctx.fillStyle = "rgba(255,249,232,.35)";
         ctx.fill();
       }
       ring(w.grid.cx(city.cell), w.grid.cy(city.cell), Math.max(w.grid.R * 0.95, 9 / s));

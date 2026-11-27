@@ -1,5 +1,6 @@
 """Builder discovery, dependency ordering, selection and staleness skipping."""
 
+import itertools
 import os
 import tempfile
 import time
@@ -12,7 +13,10 @@ import pipeline.__main__ as cli
 from pipeline.build import BUILDERS, _order
 
 
-def fake(name, requires, produces, run_last=False, file=None, log=None):
+def fake(name, requires, produces, run_last=False, file=None, log=None, clock=None):
+    """A builder stand-in whose build() writes its outputs. With a `clock` (an iterator of timestamps) the outputs
+    get explicit, strictly increasing mtimes: NTFS timestamps are coarse, so two files written back to back can
+    share an mtime, and the staleness rule is a conservative `>=`."""
     m = ModuleType(name)
     m.REQUIRES, m.PRODUCES = requires, produces
     if run_last:
@@ -26,6 +30,9 @@ def fake(name, requires, produces, run_last=False, file=None, log=None):
             p = cli.output_path(out)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text("{}")
+            if clock is not None:
+                t = next(clock)
+                os.utime(p, (t, t))
 
     m.build = build
     return m
@@ -35,7 +42,7 @@ class RealRegistryTest(unittest.TestCase):
     def test_discovered_builders(self):
         self.assertIn("world", BUILDERS)
         self.assertIn("catalog", BUILDERS)
-        self.assertNotIn("yields", BUILDERS, "helpers without build() are not builders")
+        self.assertNotIn("waterways", BUILDERS, "helpers without build() are not builders")
         for name, mod in BUILDERS.items():
             self.assertTrue(callable(mod.build), name)
             self.assertIsInstance(mod.PRODUCES, list, name)
@@ -67,11 +74,15 @@ class PlanningTest(unittest.TestCase):
         (code / "a.py").write_text("from .helper import X\n")
         (code / "b.py").write_text("import json\n")
         (code / "c.py").write_text("from . import helper\n")
+        # Build outputs get a fake clock: 50 s ago, then one second more per file written. Inputs and code are
+        # pinned further back (-100 / -200 s) or forward (+50 / +100 s) with explicit mtimes, never sleeps.
+        base = time.time() - 50
+        clock = (base + k for k in itertools.count())
         mods = {
-            "c": fake("c", ["_b", "src2"], ["c.json"], file=code / "c.py", log=self.log),
-            "cat": fake("cat", [], ["sources.json"], run_last=True, file=code / "b.py", log=self.log),
-            "a": fake("a", ["src1"], ["_a", "a.json"], file=code / "a.py", log=self.log),
-            "b": fake("b", ["_a"], ["_b"], file=code / "b.py", log=self.log),
+            "c": fake("c", ["_b", "src2"], ["c.json"], file=code / "c.py", log=self.log, clock=clock),
+            "cat": fake("cat", [], ["sources.json"], run_last=True, file=code / "b.py", log=self.log, clock=clock),
+            "a": fake("a", ["src1"], ["_a", "a.json"], file=code / "a.py", log=self.log, clock=clock),
+            "b": fake("b", ["_a"], ["_b"], file=code / "b.py", log=self.log, clock=clock),
         }
         self.builders = {n: mods[n] for n in _order(mods)}
         self.code = code
@@ -106,7 +117,7 @@ class PlanningTest(unittest.TestCase):
 
     def test_output_paths(self):
         self.assertEqual(cli.output_path("_world"), self.root / "interim" / "_world.json")
-        self.assertEqual(cli.output_path("acs_5yr"), self.root / "interim" / "acs_5yr.json")
+        self.assertEqual(cli.output_path("ahn"), self.root / "interim" / "ahn.json")
         self.assertEqual(cli.output_path("world.json"), self.root / "web" / "world.json")
 
     def test_helper_files(self):
@@ -115,7 +126,7 @@ class PlanningTest(unittest.TestCase):
         self.assertEqual(cli.helper_files(self.code / "b.py"), {self.code / "b.py"})
 
     def test_staleness(self):
-        for f in self.code.iterdir():
+        for f in self.code.iterdir():  # the code is older than every input
             os.utime(f, (time.time() - 200, time.time() - 200))
         self.assertEqual(self._build(), ["a", "b", "c", "cat"])
         self.assertEqual(self._build(), ["cat"], "up to date; RUN_LAST always runs")

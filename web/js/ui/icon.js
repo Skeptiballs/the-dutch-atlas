@@ -9,6 +9,13 @@ export function icon(id, fallback = "•", { size = 16, title = "" } = {}) {
   return `<span class="emoji" ${a11y} style="font-size:${Math.round(size * 0.9)}px">${esc(fallback || "•")}</span>`;
 }
 
+// The ink-and-paper badge of the map (NOTES §18) as DOM: a paper disc with an ink rule and a wash of `tint`, the glyph
+// in ink. star: the wonders' star rim; muted: a closed site (dashed rule, faded glyph).
+export function badge(id, tint = "#d9c9a0", { size = 20, star = false, muted = false, title = "" } = {}) {
+  const g = hasIcon(id) ? svgIcon(id, { size: Math.round(size * 0.62), title }) : "";
+  return `<span class="ink-badge${star ? " star" : ""}${muted ? " muted" : ""}" style="--tint:${esc(tint)};--bs:${size}px" aria-hidden="${title ? "false" : "true"}">${g}</span>`;
+}
+
 // For data objects (yields, lenses, resource types). v2 files carry an SVG id in `icon` and the emoji in `emoji`;
 // v1 files put the emoji in `icon`.
 export function glyph(o, size = 16, title = "") {

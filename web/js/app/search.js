@@ -1,4 +1,5 @@
-// Top-bar search over cities and states: prefix matches first, then word-prefix, then substring; ties by population.
+// Top-bar search over the 40 cities, the 12 provinces and all gemeenten: prefix matches first, then word-prefix, then
+// substring; ties by kind (cities, provinces, gemeenten) and population.
 import { esc, popShort } from "../format.js";
 import { icon } from "../ui/icon.js";
 
@@ -6,7 +7,8 @@ const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toL
 const MAX = 8;
 
 /**
- * opts: {cities, states (list of {name, abbr, population?}), onPick({kind:'city'|'state', city?, index?})}
+ * opts: {cities, states (list of {name, abbr, population?}), gemeenten ([{index, code, name, provinceName, ...}]),
+ *        onPick({kind:'city'|'state'|'gemeente', city?, index?, gemeente?})}
  */
 export function initSearch(opts) {
   const input = document.getElementById("search-input");
@@ -14,20 +16,28 @@ export function initSearch(opts) {
   if (!input || !box) return { focus() {}, close() {}, get isOpen() { return false; } };
   // The full placeholder only fits the wide search box; narrower ones say just "Search".
   const narrow = matchMedia("(max-width: 1120px)");
-  const setPlaceholder = () => (input.placeholder = narrow.matches ? "Search" : "Search cities & states");
+  const setPlaceholder = () => (input.placeholder = narrow.matches ? "Search" : "Search cities & provinces");
   setPlaceholder();
   narrow.addEventListener?.("change", setPlaceholder);
 
   const entries = [];
+  const cityIds = new Set();
   for (const c of opts.cities || []) {
-    entries.push({ kind: "city", city: c, name: c.name, n: norm(c.name), full: norm(c.full), pop: c.population || 0,
-      sub: c.full || "", label: c.name });
+    cityIds.add(c.id);
+    // `full` also holds the official name of a city shown under a display name ('s-Gravenhage for Den Haag)
+    entries.push({ kind: "city", city: c, name: c.name, n: norm(c.name), full: norm(`${c.official_name || ""} ${c.province_name || ""}`), pop: c.population || 0,
+      sub: `City · ${c.province_name || ""}`, label: c.name, order: 0 });
   }
   (opts.states || []).forEach((s, index) => {
     if (!s) return;
     entries.push({ kind: "state", index, name: s.name, n: norm(s.name), full: norm(s.abbr), abbr: (s.abbr || "").toLowerCase(),
-      pop: s.population || 0, sub: "State", label: s.name });
+      pop: s.population || 0, sub: "Province", label: s.name, order: 1 });
   });
+  for (const g of opts.gemeenten || []) {
+    if (cityIds.has(g.code)) continue; // one of the 40: found as a city
+    entries.push({ kind: "gemeente", gemeente: g, name: g.name, n: norm(g.name), full: norm(g.provinceName), pop: 0,
+      sub: `Gemeente · ${g.provinceName || ""}`, label: g.name, order: 2 });
+  }
 
   let results = [];
   let sel = -1;
@@ -50,7 +60,7 @@ export function initSearch(opts) {
       const s = score(e, q);
       if (s >= 0) out.push([s, e]);
     }
-    out.sort((a, b) => a[0] - b[0] || b[1].pop - a[1].pop);
+    out.sort((a, b) => a[0] - b[0] || a[1].order - b[1].order || b[1].pop - a[1].pop || a[1].name.localeCompare(b[1].name));
     return out.slice(0, MAX).map((x) => x[1]);
   }
 
@@ -64,7 +74,7 @@ export function initSearch(opts) {
 
   function render() {
     if (!results.length) {
-      box.innerHTML = input.value.trim() ? `<div class="sr-empty">No city or state matches “${esc(input.value.trim())}”</div>` : "";
+      box.innerHTML = input.value.trim() ? `<div class="sr-empty">No city, province or gemeente matches “${esc(input.value.trim())}”</div>` : "";
       box.hidden = !input.value.trim();
       input.setAttribute("aria-expanded", String(!box.hidden));
       input.removeAttribute("aria-activedescendant");
@@ -73,7 +83,7 @@ export function initSearch(opts) {
     }
     box.innerHTML = results
       .map((e, i) => `<div class="sr-item ${i === sel ? "sel" : ""}" role="option" id="sr-${i}" aria-selected="${i === sel}" data-i="${i}">
-        <span class="sr-ic">${e.kind === "state" ? icon("terrain", "🗺️", { size: 16 }) : icon("pop", "🏙️", { size: 16 })}</span>
+        <span class="sr-ic">${e.kind === "city" ? icon("pop", "🏙️", { size: 16 }) : icon("terrain", "🗺️", { size: 16 })}</span>
         <span class="sr-main"><b>${esc(e.label)}</b><span class="sr-sub">${esc(e.sub)}</span></span>
         <span class="sr-pop">${e.pop ? popShort(e.pop) : ""}</span></div>`)
       .join("");
@@ -90,7 +100,7 @@ export function initSearch(opts) {
     close();
     input.value = "";
     input.blur();
-    opts.onPick(e.kind === "city" ? { kind: "city", city: e.city } : { kind: "state", index: e.index });
+    opts.onPick(e.kind === "city" ? { kind: "city", city: e.city } : e.kind === "gemeente" ? { kind: "gemeente", gemeente: e.gemeente } : { kind: "state", index: e.index });
   }
 
   function close() {

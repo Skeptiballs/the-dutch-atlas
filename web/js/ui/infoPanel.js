@@ -1,8 +1,10 @@
-// Shared building blocks for the city and state panels (both render into #city-panel).
-import { compact, dollars, esc, int, money, pct, yieldValue } from "../format.js";
+// Shared building blocks for the city card and the province panel (both render into #city-panel), in the atlas
+// dress of the prototype's card (docs/design/NOTES.md §16). A figure that is not published (null) is left out:
+// never a zero, never a dash.
+import { esc, int, yieldValue } from "../format.js";
 import { icon, glyph } from "./icon.js";
 
-// Industry → a "district" glyph: SVG icons i-<key> from icons.js; these emoji are only the fallback.
+// Industry glyph fallbacks (kept for the yield report's breakdown rows).
 export const DISTRICT_ICON = {
   agriculture: "🌾", mining: "⛏️", construction: "🏗️", manufacturing: "🏭", wholesale: "📦", retail: "🛍️",
   transportation: "🚢", utilities: "⚡", information: "📡", finance: "🏦", real_estate: "🏘️", professional: "🔬",
@@ -11,113 +13,69 @@ export const DISTRICT_ICON = {
 };
 
 const panelEl = () => document.getElementById("city-panel");
+const fin = Number.isFinite;
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-// Yield tiles; `ranks` (optional) adds "#3 of 49" under each.
-export function yieldGrid(nation, yields, ranks = null, rankOf = 0) {
-  return nation.yields
-    .map((y) => {
-      const v = yields?.[y.key];
-      const r = ranks?.[y.key];
-      const label = y.key === "gold" ? "GDP" : y.label;
-      return `<div class="yield-tile" title="${esc(y.label)}${y.key === "gold" ? " (GDP)" : ""}: ${esc(y.description || "")}">
-        <div class="ico" style="color:${esc(y.color)}">${glyph(y, 20)}</div>
-        <div class="val" style="color:${esc(y.color)}">${yieldValue(y, v)}</div>
-        <div class="lbl">${esc(label)}</div>
-        ${r ? `<div class="rank" title="Rank among the ${rankOf} mapped states (1 = largest)">#${r} of ${rankOf}</div>` : ""}</div>`;
-    })
-    .join("");
+/** "2026-01-01" → "1 January 2026" (anything else is returned as is). */
+export function longDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : String(iso || "");
 }
 
-// One "value ▲ US value" row. higherIsGood: true / false / null (neutral).
-export function statRow(ic, fallback, label, v, nv, fmt, higherIsGood) {
-  let cmp = "";
-  if (v != null && nv != null && nv !== 0) {
-    const ratio = v / nv;
-    const cls = Math.abs(ratio - 1) < 0.03 || higherIsGood == null ? "" : (higherIsGood ? ratio >= 1 : ratio <= 1) ? "good" : "bad";
-    // Within 3% of the U.S. value reads as level: no arrow, no colour (the colour uses the same band).
-    const arrow = Math.abs(ratio - 1) < 0.03 ? "≈" : ratio > 1 ? "▲" : "▼";
-    cmp = `<span class="cmp ${cls}">${arrow} US ${fmt(nv)}</span>`;
-  }
-  return `<div class="stat-row"><span class="sl">${icon(ic, fallback, { size: 14 })}${esc(label)}</span><span><b>${fmt(v)}</b>${cmp}</span></div>`;
+/**
+ * Yield tiles for the yields that have a value: glyph, figure, label and (with `ranks`) "#3 of 40".
+ * opts: {ranks, of, extra: {key: html}} — `extra` stands in a tile for a yield without a figure (e.g. Gold that a
+ * bigger city carries).
+ */
+export function yieldTiles(nation, yields, { ranks = null, of = 0, extra = {} } = {}) {
+  const tiles = (nation.yields || []).map((y) => {
+    const v = yields?.[y.key];
+    const r = ranks?.[y.key];
+    const tip = `${y.label}${y.key === "gold" ? " (GDP)" : ""}: ${y.description || ""}`;
+    if (!fin(v)) {
+      if (!extra[y.key]) return "";
+      return `<div class="yield-tile note" title="${esc(tip)}"><div class="ico" style="color:${esc(y.color)}">${glyph(y, 20)}</div>
+        <div class="val-note">${extra[y.key]}</div><div class="lbl">${esc(y.label)}</div></div>`;
+    }
+    return `<div class="yield-tile" title="${esc(tip)}">
+      <div class="ico" style="color:${esc(y.color)}">${glyph(y, 20)}</div>
+      <div class="val">${yieldValue(y, v)}</div>
+      <div class="lbl">${esc(y.label)}</div>
+      ${fin(r) ? `<div class="rank" title="Rank among the ${of} (1 = most)">#${r} of ${of}</div>` : ""}</div>`;
+  }).join("");
+  return tiles ? `<div class="yield-grid">${tiles}</div>` : "";
 }
 
-export function amenities(o, n) {
-  return `
-    ${statRow("unemployment", "😐", "Unemployment", o.unemployment, n.unemployment, (x) => pct(x), false)}
-    ${statRow("l-income", "💵", "Median household income", o.median_income, n.median_income, dollars, true)}
-    ${statRow("l-home", "🏠", "Median home value", o.home_value, n.home_value, dollars, null)}
-    ${statRow("l-homeownership", "🔑", "Median gross rent / mo", o.median_rent, n.median_rent, dollars, false)}
-    ${statRow(null, "⚖️", "Rent ÷ income", o.rent_burden, n.rent_burden, (x) => pct(x), false)}`;
+/** One figure row; empty when the value is missing. */
+export function figRow(label, v, fmt, note = "") {
+  if (v == null || (typeof v === "number" && !fin(v))) return "";
+  return `<div class="fig-row"><span class="fl">${esc(label)}</span><span class="fv">${fmt(v)}${note ? `<span class="fn">${note}</span>` : ""}</span></div>`;
 }
 
-// Workforce by industry with location quotients vs. the nation ("specialisation"). limit = max rows (0 = all).
-export function industries(o, nation, limit = 0) {
-  const n = nation.nation;
-  const total = o.employed || 1;
-  const nTotal = n.employed || 1;
-  let rows = Object.entries(o.jobs || {})
-    .filter(([, v]) => v > 0)
-    .sort((a, b) => b[1] - a[1]);
-  if (limit) rows = rows.slice(0, limit);
-  if (!rows.length) return `<p class="muted">No industry data.</p>`;
-  const maxShare = rows[0][1] / total;
-  return rows
-    .map(([k, v]) => {
-      const share = v / total;
-      const nShare = (n.jobs?.[k] || 0) / nTotal;
-      const lq = nShare > 0 ? share / nShare : 1;
-      const tip = `Share of jobs is ${lq.toFixed(1)}× the national share`;
-      const badge = lq >= 1.3 ? `<span class="lq hi" title="${tip}">×${lq.toFixed(1)}</span>`
-        : lq <= 0.6 ? `<span class="lq lo" title="${tip}">×${lq.toFixed(1)}</span>` : "";
-      return `<div class="ind"><span aria-hidden="true">${icon(`i-${k}`, DISTRICT_ICON[k] || "•")}</span>
-        <span>${esc(nation.industries?.[k] || k)}${badge}</span><span class="n">${compact(v)} · ${pct(share, 0)}</span>
-        <div class="bar"><i style="width:${(share / maxShare) * 100}%;background:${lq >= 1.3 ? "#9fd76a" : "#c9a45c"}"></i></div></div>`;
-    })
-    .join("");
-}
-
-export const gdpRow = (o) =>
-  o.gdp != null
-    ? `<div class="stat-row"><span class="sl">${icon("y-gold", "💰", { size: 14 })}GDP${o.gdp_year ? ` (${o.gdp_year})` : ""}</span><span><b>${money(o.gdp)}</b>${
-        o.population ? `<span class="cmp">${money(o.gdp / o.population)} per person</span>` : ""}</span></div>`
-    : "";
-
-// " · ▲ 3.4% since 2021" from growth / growth_years (cities and states), compared with the U.S. in the tooltip.
-// Empty when growth is missing (null means "not measured", never zero).
-export function growthSpan(o, n = null) {
-  if (!Number.isFinite(o?.growth)) return "";
-  const yrs = Array.isArray(o.growth_years) && o.growth_years.length === 2 ? o.growth_years : null;
-  const p = (g) => `${g >= 0 ? "+" : "−"}${Math.abs(g * 100).toFixed(1)}%`;
-  const period = yrs ? `${yrs[0]}–${yrs[1]}` : "the last few years";
-  const us = Number.isFinite(n?.growth) ? ` (U.S. ${p(n.growth)})` : "";
-  const tip = `Population change ${period}, Census population estimates: ${p(o.growth)}${us}`;
-  const cls = o.growth >= 0 ? "good" : "bad";
-  return ` · <span class="growth ${cls}" title="${esc(tip)}">${o.growth >= 0 ? "▲" : "▼"} ${Math.abs(o.growth * 100).toFixed(1)}%${
-    yrs ? ` <span class="since">since ${yrs[0]}</span>` : ""}</span>`;
-}
-
-export const popLine = (o, extra = "") =>
-  `<div class="cp-pop">${icon("pop", "👥", { size: 16 })} <b>${int(o.population)}</b> people · ${int(o.employed)} employed${extra}</div>`;
+/** The big inhabitants line: "Inhabitants, 1 January 2026 ··· 378,121". */
+export const popLine = (o, date) =>
+  fin(o.population) ? `<div class="cp-pop"><span class="pl">Inhabitants${date ? `, ${esc(longDate(date))}` : ""}</span><b>${int(o.population)}</b></div>` : "";
 
 /**
  * Fill and show the panel.
- * spec: {kind: "city"|"state", stripe, title, sub, headExtra, sections: [{title, html}], foot, onClose, onPedia, wire(panel)}
+ * spec: {kind: "city"|"state", kicker, stripe, title, titleHtml, sub, headExtra, sections: [{title, html}], foot,
+ *        onClose, onPedia, wire(panel)}
  */
 export function showPanel(spec) {
   const panel = panelEl();
   panel.dataset.kind = spec.kind;
-  panel.setAttribute("aria-label", `${spec.kind === "state" ? "State" : "City"}: ${spec.title}`);
+  panel.setAttribute("aria-label", `${{ state: "Province", wonder: "Wonder" }[spec.kind] || "City"}: ${spec.title}`);
   panel.innerHTML = `
     <div class="sheet-grip" aria-hidden="true"></div>
     <div class="cp-head">
       <div class="stripe" style="background:${spec.stripe}"></div>
       <button class="icon-btn cp-close" aria-label="Close panel (Esc)" title="Close (Esc)">${icon("close", "✕", { size: 13 })}</button>
-      <div class="cp-kind">${spec.kind === "state" ? "State" : "City"}</div>
+      <div class="cp-kind">${spec.kicker ?? (spec.kind === "state" ? "Province" : "City")}</div>
       <h2 class="cp-name">${spec.titleHtml ?? esc(spec.title)}</h2>
       ${spec.sub ? `<div class="cp-full">${spec.sub}</div>` : ""}
-      ${spec.headExtra || ""}
     </div>
-    ${spec.sections.filter(Boolean).map((s) => `<section class="cp-section"><h3>${s.title}</h3>${s.html}</section>`).join("")}
+    ${spec.headExtra ? `<div class="cp-headx">${spec.headExtra}</div>` : ""}
+    ${spec.sections.filter((s) => s && s.html).map((s) => `<section class="cp-section"><h3>${s.title}</h3>${s.html}</section>`).join("")}
     <div class="cp-foot">${spec.foot || ""} <a href="#" data-pedia>Almanac ›</a></div>`;
   panel.hidden = false;
   panel.scrollTop = 0;

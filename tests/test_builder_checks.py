@@ -1,26 +1,12 @@
-"""Builder-level checks (check(web_dir) in pipeline/build modules) and categorical lenses in pipeline.check."""
+"""Builder-level checks (check(web_dir) in pipeline/build modules) in pipeline.check."""
 
-import copy
-import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from pipeline import check
 
-from test_check import dataset
-
-
-def write(web, interim, tmp):
-    wd, idir = Path(tmp) / "web", Path(tmp) / "interim"
-    wd.mkdir()
-    idir.mkdir()
-    for name, doc in web.items():
-        if doc is not None:
-            (wd / name).write_text(json.dumps(doc))
-    for name, doc in interim.items():
-        (idir / f"{name}.json").write_text(json.dumps(doc))
-    return wd, idir
+from test_check import dataset, write
 
 
 class BuilderChecksTest(unittest.TestCase):
@@ -82,49 +68,6 @@ class BuilderChecksTest(unittest.TestCase):
         names = {n for n, _ in check.builder_checks()}
         bad = [(lv, m) for lv, m in rep.lines if lv in ("FAIL", "WARN") and m.split(":")[0] in names]
         self.assertEqual(bad, [])
-
-
-class CategoricalLensTest(unittest.TestCase):
-    def lens(self):
-        return {"id": "faith_tradition", "group": "people", "name": "Largest tradition", "icon": "l-faith", "emoji": "*",
-                "unit": "", "format": "category", "scale": "linear", "domain": [0, 2],
-                "ramp": ["#aa0000", "#00aa00", "#0000aa"],
-                "categories": [{"id": "a", "name": "A", "color": "#aa0000"}, {"id": "b", "name": "B", "color": "#00aa00"},
-                               {"id": "c", "name": "C", "color": "#0000aa"}],
-                "note": "Counts congregations' adherents, not residents' beliefs.",
-                "higher_is": "neutral", "source": "acs_5yr", "description": "d", "values": [0, 1, None, 2, None, None]}
-
-    def run_lens(self, lens):
-        web, interim = dataset()
-        web["lenses.json"]["lenses"].append(lens)
-        with tempfile.TemporaryDirectory() as tmp:
-            wd, idir = write(web, interim, tmp)
-            return check.run(wd, idir, quiet=True, builder_checks_=[])
-
-    def fails(self, rep):
-        return [m for lv, m in rep.lines if lv == "FAIL"]
-
-    def test_valid_categorical_lens_passes(self):
-        self.assertEqual(self.fails(self.run_lens(self.lens())), [])
-
-    def test_categorical_violations(self):
-        cases = {
-            "values": lambda l: l.update(values=[0, 1.5, None, 3, None, None]),
-            "ramp": lambda l: l.update(ramp=["#aa0000", "#0000aa", "#00aa00"]),
-            "domain": lambda l: l.update(domain=[0, 3]),
-            "categories": lambda l: l.update(categories=[{"id": "a", "name": "A"}]),
-            "note": lambda l: l.update(note=5),
-        }
-        for what, change in cases.items():
-            lens = copy.deepcopy(self.lens())
-            change(lens)
-            with self.subTest(what=what):
-                self.assertTrue(self.fails(self.run_lens(lens)), what)
-
-    def test_categories_only_on_categorical_lenses(self):
-        lens = self.lens()
-        lens.update(format="float")
-        self.assertTrue(any("only for format" in m for m in self.fails(self.run_lens(lens))))
 
 
 if __name__ == "__main__":

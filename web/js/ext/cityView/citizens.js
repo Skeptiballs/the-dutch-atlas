@@ -1,87 +1,16 @@
-// City View "Citizens" rows: the metro's people as rows of small figures (citizens.json, ACS 1-year).
+// City View "Citizens": the city's people as rows of small engraved figures (citizens.json, CBS).
 //
 //   citizensHtml(m, data) → HTML      the rows (placeholders for the figure canvases)
 //   mountCitizens(host, m, data)       paints the figures and wires the hover / focus read-out
 //
-// Each row: N figures (workforce 20, ages 10, commute 10 from the file; education and origins 10, rounded here with
-// the same largest-remainder method), a caption ("each figure ≈ 72K workers"), a read-out line that a hovered or
-// focused figure fills ("1 in 7 workers in San Jose is an engineer, coder or scientist (US: 1 in 14)"), and a thin
-// U.S. bar for comparison. A row Census left out is said so, never drawn as zeros.
+// Rows, groups, nouns and phrases all come from the file (work, age, origin, education, households). Each row: its
+// figures (work 20, the others 10, largest-remainder rounded by the pipeline), a caption ("each figure is about 21,600
+// jobs"), a read-out that a hovered or tapped figure fills ("1 in 4 jobs in Rotterdam is in business services, finance
+// or IT; nationally 1 in 4"), a thin national bar and a legend. A row CBS publishes only in part (Arnhem's and Alphen
+// aan den Rijn's work) draws no figures: its published groups are listed and the withheld ones named, never zeros.
 import { esc, int, pct } from "../../format.js";
 import { compact } from "./fmt.js";
-import { CATEGORY_COLOR, figureCanvas, loadPainter } from "./figures.js";
-
-const ROWS = [
-  { id: "workforce", title: "Workforce", sub: "by occupation", noun: ["worker", "workers"], n: null },
-  { id: "age", title: "Generations", sub: "by age", noun: ["resident", "residents"], n: null },
-  { id: "commute", title: "Commute", sub: "how workers get to work", noun: ["worker", "workers"], n: null },
-  { id: "education", title: "Education", sub: "adults 25 and over", noun: ["adult", "adults 25+"], n: 10 },
-  { id: "nativity", title: "Origins", sub: "where residents were born", noun: ["resident", "residents"], n: 10 },
-];
-
-// [singular verb phrase, plural verb phrase] per category, for "1 in 7 workers in X is …" / "7 in 10 … are …".
-const PHRASE = {
-  workforce: {
-    executive: ["is an executive or manager", "are executives or managers"],
-    engineer: ["is an engineer, coder or scientist", "are engineers, coders or scientists"],
-    scholar: ["is a teacher, lawyer, artist or media worker", "are teachers, lawyers, artists or media workers"],
-    healer: ["works in health care", "work in health care"],
-    service: ["works in food, cleaning, care or protective service", "work in food, cleaning, care or protective service"],
-    clerk: ["works in sales or an office", "work in sales or offices"],
-    farmer: ["farms, fishes or works in forestry", "farm, fish or work in forestry"],
-    builder: ["builds, installs or repairs", "build, install or repair"],
-    maker: ["works in a factory, transport or a warehouse", "work in factories, transport or warehouses"],
-  },
-  age: {
-    child: ["is a child (under 18)", "are children (under 18)"],
-    young: ["is a young adult (18–34)", "are young adults (18–34)"],
-    midlife: ["is middle-aged (35–64)", "are middle-aged (35–64)"],
-    elder: ["is 65 or older", "are 65 or older"],
-  },
-  commute: {
-    drove_alone: ["drives to work alone", "drive to work alone"],
-    carpool: ["carpools to work", "carpool to work"],
-    transit: ["takes public transit to work", "take public transit to work"],
-    walk: ["walks to work", "walk to work"],
-    other: ["bikes or takes a taxi, motorcycle or other way to work", "bike or take a taxi, motorcycle or other way to work"],
-    home: ["works from home", "work from home"],
-  },
-  education: {
-    less_than_hs: ["has no high-school diploma", "have no high-school diploma"],
-    high_school: ["finished high school (or a GED) but no college", "finished high school (or a GED) but no college"],
-    some_college: ["has some college or an associate's degree", "have some college or an associate's degree"],
-    bachelors: ["has a bachelor's degree (and no higher)", "have a bachelor's degree (and no higher)"],
-    graduate: ["has a master's, professional degree or doctorate", "have a master's, professional degree or doctorate"],
-  },
-  nativity: {
-    born_in_state: ["was born in the state they live in", "were born in the state they live in"],
-    other_state: ["was born in another U.S. state", "were born in another U.S. state"],
-    native_abroad: ["was born a U.S. citizen abroad or in a U.S. territory", "were born U.S. citizens abroad or in U.S. territories"],
-    foreign_born: ["was born in another country", "were born in another country"],
-  },
-};
-
-// Short legend labels (the file's labels are long).
-const SHORT = {
-  workforce: { executive: "Executives", engineer: "Engineers", scholar: "Teachers & arts", healer: "Health", service: "Service",
-    clerk: "Sales & office", farmer: "Farm", builder: "Builders", maker: "Makers & movers" },
-  age: { child: "Under 18", young: "18–34", midlife: "35–64", elder: "65+" },
-  commute: { drove_alone: "Drive alone", carpool: "Carpool", transit: "Transit", walk: "Walk", other: "Bike & other", home: "From home" },
-  education: { less_than_hs: "No diploma", high_school: "High school", some_college: "Some college", bachelors: "Bachelor's", graduate: "Graduate" },
-  nativity: { born_in_state: "This state", other_state: "Other state", native_abroad: "U.S. citizen abroad", foreign_born: "Other country" },
-};
-
-/** Largest-remainder rounding of counts into n figures (the pipeline's method, for rows without figures). */
-export function largestRemainder(counts, keys, n) {
-  const tot = keys.reduce((a, k) => a + (counts[k] || 0), 0);
-  if (!(tot > 0)) return null;
-  const raw = keys.map((k) => ((counts[k] || 0) / tot) * n);
-  const out = raw.map(Math.floor);
-  let left = n - out.reduce((a, v) => a + v, 0);
-  const order = raw.map((v, j) => [v - Math.floor(v), j]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
-  for (let k = 0; k < left; k++) out[order[k][1]]++;
-  return Object.fromEntries(keys.map((k, j) => [k, out[j]]));
-}
+import { CATEGORY_COLOR, figureCanvas, swatchOf } from "./figures.js";
 
 /** "1 in 7", "3 in 10", "fewer than 1 in 1,000". */
 export function oneIn(share) {
@@ -92,115 +21,111 @@ export function oneIn(share) {
     const k = Math.round(share * 10);
     return k >= 10 ? { text: "nearly all", plural: true } : { text: `${k} in 10`, plural: k !== 1 };
   }
-  const n = Math.round(1 / share);
-  return { text: `1 in ${int(n)}`, plural: false };
+  return { text: `1 in ${int(Math.round(1 / share))}`, plural: false };
 }
 
-function sentence(rowId, key, share, natShare, cityName, noun) {
+/** The name as the app shows it: citizens.json writes CBS's names ("'s-Gravenhage" for Den Haag). */
+const shown = (m, text) => (m.city.official_name ? String(text).split(m.city.official_name).join(m.city.name) : String(text));
+
+function sentence(g, share, natShare, cityName, noun) {
   const a = oneIn(share);
   if (!a) return "";
-  const ph = PHRASE[rowId]?.[key] || ["is in this group", "are in this group"];
-  const us = oneIn(natShare);
+  const ph = g?.phrase || ["is in this group", "are in this group"];
+  const nat = oneIn(natShare);
   const lead = a.text.charAt(0).toUpperCase() + a.text.slice(1);
-  return `${lead} ${noun[1]} in ${cityName} ${a.plural ? ph[1] : ph[0]}${us ? ` (US: ${us.text})` : ""}`;
+  return `${lead} ${noun[1]} in ${cityName} ${a.plural ? ph[1] : ph[0]}${nat ? `; nationally ${nat.text}` : ""}.`;
 }
 
-function rowModel(rowDef, row, nat, groups, figuresN) {
-  const keys = (groups[rowDef.id] || []).map((g) => g.key);
-  const n = figuresN[rowDef.id] ?? rowDef.n ?? 10;
-  const figs = row.figures || largestRemainder(row.counts || {}, keys, n);
-  const natFigs = nat?.figures || (nat ? largestRemainder(nat.counts || {}, keys, n) : null);
-  return { keys, n, figs, natFigs };
-}
+const specMap = (city) => new Map((city?.specialists || []).map((s) => [`${s.row}|${s.key}`, s]));
 
-// Specialists by row/key from the file (ratios from unrounded shares).
-function specMap(city) {
-  const m = new Map();
-  for (const s of city?.specialists || []) m.set(`${s.row}|${s.key}`, s);
-  return m;
-}
-
-/** The Citizens rows. data = citizens.json (or null / undefined while loading). */
+/** The Citizens section body. data = citizens.json (undefined while loading, null when missing). */
 export function citizensHtml(m, data) {
   const c = m.city;
-  if (data === undefined) return `<p class="muted cv-note">Loading the citizen mix…</p>`;
-  if (!data || !data.cities) return `<p class="muted cv-note">The citizen mix is not available.</p>`;
+  if (data === undefined) return `<p class="cv-note">Gathering the citizens…</p>`;
+  if (!data || !data.cities) return `<p class="cv-note">The citizen rows are not available.</p>`;
   const row0 = data.cities[c.id];
-  if (!row0) {
-    return `<p class="muted cv-note">Census published none of the citizen tables for ${esc(c.name)} in the ${esc(data.vintage || "ACS 1-year")} release (it leaves out small areas), so there are no citizen figures here.</p>`;
-  }
+  if (!row0) return `<p class="cv-note">CBS publishes no citizen figures for ${esc(c.name)}.</p>`;
   const nat = data.national || {};
   const groups = data.groups || {};
   const specs = specMap(row0);
-  const label = Object.fromEntries(Object.entries(groups).map(([r, gs]) => [r, Object.fromEntries(gs.map((g) => [g.key, g.label]))]));
 
-  // Headline: median age, degrees, foreign-born, and the "great person" call-out (the strongest specialist).
-  const med = row0.age?.median, usMed = nat.age?.median;
-  const ba = row0.education?.bachelors_plus, usBa = nat.education?.bachelors_plus;
-  const fb = row0.nativity?.foreign_born ?? row0.nativity?.shares?.foreign_born;
-  const usFb = nat.nativity?.foreign_born ?? nat.nativity?.shares?.foreign_born;
-  const chip = (v, us, fmt, lbl, tip) => (v == null ? "" : `<div class="cv-cz-chip" title="${esc(tip)}"><b>${fmt(v)}</b><span>${esc(lbl)}</span>${us != null ? `<small>US ${fmt(us)}</small>` : ""}</div>`);
-  const top = (row0.specialists || []).find((s) => s.ratio >= (data.rule?.specialist_high ?? 1.5));
-  const topRow = ROWS.find((r) => r.id === top?.row);
-  const great = top && topRow ? `<div class="cv-great" style="--fc:${esc(CATEGORY_COLOR[top.row]?.[top.key] || "#c9a45c")}">
-      <span class="cv-great-fig" data-great="${esc(top.row)}|${esc(top.key)}" aria-hidden="true"></span>
-      <div><small>Standout citizens</small><b>${esc(label[top.row]?.[top.key] || top.key)}</b>
-      <span>${pct(top.share, 1)} of ${esc(topRow.noun[1])} here, ${pct(top.national, 1)} nationally: ${top.ratio.toFixed(1)}× the U.S. share.</span></div></div>` : "";
+  // Chips: the three headline shares, each beside the national one; a null chip is left out.
+  const chip = (v, n, lbl, tip) => (v == null ? "" : `<div class="cv-cz-chip" title="${esc(tip)}"><b>${pct(v, 0)}</b><span>${esc(lbl)}</span>${
+    n != null ? `<small>Netherlands ${pct(n, 0)}</small>` : ""}</div>`);
+  const chips = [
+    chip(row0.aged65, nat.aged65, "aged 65 and over", "Share of residents aged 65 or over, 1 January 2026 (CBS 70072ned)"),
+    chip(row0.born_abroad, nat.born_abroad, "born abroad", "Share of residents born outside the Netherlands, 1 January 2026 (CBS 70072ned)"),
+    chip(row0.higher_education, nat.higher_education, "hbo or university", "Share of people aged 15 to 75 with a hbo or university degree, 2024 (CBS 86232NED)"),
+  ].join("");
 
-  const rows = ROWS.map((rd) => {
+  // The standout: the one group most over-represented against the nation (the file's rule), in a cartouche.
+  const st = row0.standout;
+  const stGroup = st ? (groups[st.row] || []).find((g) => g.key === st.key) : null;
+  const great = st ? `<div class="cv-great" style="--fc:${esc(CATEGORY_COLOR[st.row]?.[st.key] || "#a8432a")}" title="${esc(data.rule?.text || "")}">
+      <span class="cv-great-fig" data-great="${esc(st.row)}|${esc(st.key)}" aria-hidden="true"></span>
+      <div><small>Standout citizens</small><b>${esc(stGroup?.label || st.label || st.key)}</b>
+      <span>${esc(shown(m, st.text))}: ${st.ratio.toFixed(1)}× the national share.</span></div></div>` : "";
+
+  const rows = (data.rows || []).map((rd) => {
     const row = row0[rd.id];
+    const gs = groups[rd.id] || [];
+    const keys = gs.map((g) => g.key);
     const head = `<div class="cv-cz-h"><b>${esc(rd.title)}</b><span>${esc(rd.sub)}</span></div>`;
-    if (!row) {
-      return `<div class="cv-cz-row missing" data-row="${rd.id}">${head}
-        <p class="muted cv-note">Census did not publish this table for ${esc(c.name)} in the ${esc(data.vintage || "ACS 1-year")} release, so this row is left out.</p></div>`;
+    if (!row) return `<div class="cv-cz-row missing" data-row="${esc(rd.id)}">${head}<p class="cv-note">CBS publishes no ${esc(rd.title.toLowerCase())} row for ${esc(c.name)}.</p></div>`;
+    const natRow = nat[rd.id];
+    const n = rd.figures || 10;
+
+    // Legend: every group with its share here (and nationally in the tooltip), ▲▼ for a specialist; a withheld group
+    // says so; a group that rounds to no figure is still listed.
+    const legend = gs.map((g) => {
+      const sh = row.shares?.[g.key], ns = natRow?.shares?.[g.key];
+      const sp = specs.get(`${rd.id}|${g.key}`);
+      const chev = sp ? `<em class="${sp.ratio >= 1 ? "up" : "down"}" title="${sp.ratio.toFixed(1)}× the national share">${sp.ratio >= 1 ? "▲" : "▼"}</em>` : "";
+      if (sh == null) return `<span class="cv-cz-k withheld" data-k="${esc(g.key)}" title="${esc(g.label)}: withheld by CBS"><i style="background:${esc(swatchOf(rd.id, g.key))}"></i>${esc(g.short || g.label)} <small>withheld</small></span>`;
+      const figs = row.figures?.[g.key];
+      return `<span class="cv-cz-k${row.figures && !figs ? " zero" : ""}" data-k="${esc(g.key)}" title="${esc(g.label)} (${esc(g.lines || "")}): ${pct(sh, 1)} here${ns != null ? `, ${pct(ns, 1)} nationally` : ""}${row.figures && !figs ? ". Rounds to no figure." : ""}"><i style="background:${esc(swatchOf(rd.id, g.key))}"></i>${esc(g.short || g.label)} <small>${pct(sh, sh < 0.001 ? 2 : sh < 0.01 ? 1 : 0)}</small>${chev}</span>`;
+    }).join("");
+
+    // The national mix as a thin bar, in the figures' order.
+    const natBar = natRow?.shares ? `<div class="cv-cz-us" title="The Netherlands, same order"><span>NL</span><div>${keys.map((k) => {
+      const s = natRow.shares[k] || 0;
+      return s > 0 ? `<i style="flex:${s};background:${esc(swatchOf(rd.id, k))}" title="${esc(gs.find((g) => g.key === k)?.short || k)}: ${pct(s, 1)} nationally"></i>` : "";
+    }).join("")}</div></div>` : "";
+
+    if (!row.figures) {
+      // Incomplete: no figures (they would have to invent the withheld part).
+      const wh = (row.withheld || []).map((k) => gs.find((g) => g.key === k)?.label || k);
+      return `<div class="cv-cz-row partial" data-row="${esc(rd.id)}">${head}
+        <p class="cv-cz-wh">CBS withholds ${esc(wh.join(" and ").toLowerCase() || "part of this row")}, so this row has no figures. The published groups:</p>
+        <div class="cv-cz-legend">${legend}</div>
+        <p class="cv-note">${int(row.total)} ${esc(rd.noun[1])} in all.</p></div>`;
     }
-    const { keys, n, figs, natFigs } = rowModel(rd, row, nat[rd.id], groups, data.figures || {});
-    if (!figs) return `<div class="cv-cz-row missing" data-row="${rd.id}">${head}<p class="muted cv-note">No counts for this row.</p></div>`;
-    const per = row.total / n;
     const cells = [];
     for (const k of keys) {
-      for (let j = 0; j < (figs[k] || 0); j++) {
+      const label = gs.find((g) => g.key === k)?.label || k;
+      for (let j = 0; j < (row.figures[k] || 0); j++) {
         const sp = specs.get(`${rd.id}|${k}`);
         const mark = sp ? (sp.ratio >= 1 ? "up" : "down") : "";
-        // One tab stop per category (its first figure), not one per figure.
-        cells.push(`<span class="cv-fig${mark ? ` ${mark}` : ""}" tabindex="${j ? -1 : 0}" role="img" data-k="${esc(k)}" aria-label="${esc(label[rd.id]?.[k] || k)}"></span>`);
+        cells.push(`<span class="cv-fig${mark ? ` ${mark}` : ""}" tabindex="${j ? -1 : 0}" role="img" data-k="${esc(k)}" aria-label="${esc(label)}"></span>`);
       }
     }
-    // Legend: every category, with its share, the U.S. share and a chevron for specialists. Categories that
-    // round to no figure are still listed (greyed), so nothing silently disappears.
-    const legend = keys.map((k) => {
-      const sh = row.shares?.[k], us = nat[rd.id]?.shares?.[k];
-      const sp = specs.get(`${rd.id}|${k}`);
-      const chev = sp ? `<em class="${sp.ratio >= 1 ? "up" : "down"}" title="${sp.ratio.toFixed(1)}× the U.S. share">${sp.ratio >= 1 ? "▲" : "▼"}</em>` : "";
-      return `<span class="cv-cz-k${figs[k] ? "" : " zero"}" data-k="${esc(k)}" title="${esc(label[rd.id]?.[k] || k)}: ${sh != null ? pct(sh, 1) : "–"}${us != null ? ` (US ${pct(us, 1)})` : ""}${figs[k] ? "" : ". Rounds to no figure."}"><i style="background:${esc(CATEGORY_COLOR[rd.id]?.[k] || "#888")}"></i>${esc(SHORT[rd.id]?.[k] || k)} <small>${sh != null ? pct(sh, 0) : "–"}</small>${chev}</span>`;
-    }).join("");
-    // U.S. comparison bar (shares), aligned with the figures' order.
-    const usBar = nat[rd.id]?.shares ? `<div class="cv-cz-us" title="U.S. mix, same order"><span>US</span><div>${keys.map((k) => {
-      const s = nat[rd.id].shares[k] || 0;
-      return s > 0 ? `<i style="flex:${s};background:${esc(CATEGORY_COLOR[rd.id]?.[k] || "#888")}" title="${esc(SHORT[rd.id]?.[k] || k)}: ${pct(s, 1)} in the U.S."></i>` : "";
-    }).join("")}</div></div>` : "";
-    const cap = `Each figure ≈ ${compact(per)} ${rd.noun[1]} · ${compact(row.total)} in all${rd.n && !row.figures ? " · rounded here" : ""}`;
-    const extra = rd.id === "age" && med != null ? ` · median age ${med.toFixed(1)}${usMed != null ? ` (US ${usMed.toFixed(1)})` : ""}` : "";
-    return `<div class="cv-cz-row" data-row="${rd.id}" style="--n:${n}">${head}
-      <div class="cv-figs" role="group" aria-label="${esc(rd.title)}: ${keys.filter((k) => figs[k]).map((k) => `${figs[k]} of ${n} ${SHORT[rd.id]?.[k] || k}`).join(", ")}">${cells.join("")}</div>
-      ${usBar}
-      <div class="cv-cz-out" aria-live="polite" data-default="${esc(cap + extra)}">${esc(cap + extra)}</div>
+    const cap = `Each figure is about ${compact(row.total / n)} ${rd.noun[1]} · ${int(row.total)} in all`;
+    const aria = keys.filter((k) => row.figures[k]).map((k) => `${row.figures[k]} of ${n} ${gs.find((g) => g.key === k)?.short || k}`).join(", ");
+    return `<div class="cv-cz-row" data-row="${esc(rd.id)}" style="--n:${n};--fw:${n > 10 ? 26 : 31}px">${head}
+      <div class="cv-figs" role="group" aria-label="${esc(rd.title)}: ${esc(aria)}">${cells.join("")}</div>
+      ${natBar}
+      <div class="cv-cz-out" aria-live="polite" data-default="${esc(cap)}">${esc(cap)}</div>
       <div class="cv-cz-legend">${legend}</div>
     </div>`;
   }).join("");
 
-  const unreliable = row0.reliable === false
-    ? `<p class="cv-warn">Micropolitan area: the 1-year survey's margins of error are large here, so read these figures as rough.</p>` : "";
+  const sources = [...new Set((data.rows || []).map((r) => `${r.table} (${r.period})`))].join(", ");
   return `
-    <div class="cv-cz-top">
-      ${chip(med, usMed, (v) => v.toFixed(1), "median age", "Median age (ACS B01002)")}
-      ${chip(ba, usBa, (v) => pct(v, 0), "have a degree", "Adults 25+ with a bachelor's degree or higher (ACS C15003)")}
-      ${chip(fb, usFb, (v) => pct(v, 0), "born abroad", "Residents born in another country (ACS B05002)")}
-    </div>
+    ${chips ? `<div class="cv-cz-top">${chips}</div>` : ""}
     ${great}
-    ${unreliable}
-    <div class="cv-cz${row0.reliable === false ? " unreliable" : ""}">${rows}</div>
-    <p class="cv-note">${esc(data.vintage || "ACS 1-year")}, tables C24010, B01001, C08301, C15003 and B05002. Figures are rounded (largest remainder) so each row adds up; hover or tap a figure for its share. ▲▼ = at least 1.5× or at most 0.67× the U.S. share. Commute counts workers, not all residents.</p>`;
+    <div class="cv-cz">${rows}</div>
+    <p class="cv-note">CBS StatLine ${esc(sources)}. Work counts employee jobs where the work is done, not residents. Figures are
+      rounded so each row adds up; hover or tap a figure for its share. ▲▼ = at least 1.5× or at most 0.67× the national share.</p>`;
 }
 
 /** Paint the figure canvases and wire the read-outs. */
@@ -208,40 +133,29 @@ export function mountCitizens(host, m, data) {
   if (!host || !data?.cities?.[m.city.id]) return;
   const row0 = data.cities[m.city.id];
   const nat = data.national || {};
+  const groups = data.groups || {};
   const dpr = Math.min(3, Math.max(1, Math.round((devicePixelRatio || 1) * 2) / 2));
-  const paintAll = () => {
-    host.querySelectorAll(".cv-cz-row[data-row]").forEach((rowEl) => {
-      const rid = rowEl.dataset.row;
-      rowEl.querySelectorAll(".cv-fig").forEach((el) => {
-        const src = figureCanvas(rid, el.dataset.k, 36, dpr);
-        const cv = document.createElement("canvas");
-        cv.width = src.width;
-        cv.height = src.height;
-        cv.getContext("2d").drawImage(src, 0, 0);
-        el.replaceChildren(cv);
-      });
-    });
-    const g = host.querySelector("[data-great]");
-    if (g) {
-      const [rid, k] = g.dataset.great.split("|");
-      const src = figureCanvas(rid, k, 36, dpr);
-      const cv = document.createElement("canvas");
-      cv.width = src.width;
-      cv.height = src.height;
-      cv.getContext("2d").drawImage(src, 0, 0);
-      g.replaceChildren(cv);
-    }
+  const put = (el, rid, k, h) => {
+    const src = figureCanvas(rid, k, h, dpr);
+    const cv = document.createElement("canvas");
+    cv.width = src.width;
+    cv.height = src.height;
+    cv.getContext("2d").drawImage(src, 0, 0);
+    el.replaceChildren(cv);
   };
-  paintAll();
-  // Once the citizen painter (render/art/people.js) loads, repaint the figures.
-  loadPainter().then(() => { if (host.isConnected) paintAll(); });
+  host.querySelectorAll(".cv-cz-row[data-row] .cv-fig").forEach((el) => put(el, el.closest("[data-row]").dataset.row, el.dataset.k, 36));
+  const g = host.querySelector("[data-great]");
+  if (g) {
+    const [rid, k] = g.dataset.great.split("|");
+    put(g, rid, k, 42);
+  }
 
   host.querySelectorAll(".cv-cz-row[data-row]").forEach((rowEl) => {
     const rid = rowEl.dataset.row;
-    const rd = ROWS.find((r) => r.id === rid);
+    const rd = (data.rows || []).find((r) => r.id === rid);
     const row = row0[rid];
     const out = rowEl.querySelector(".cv-cz-out");
-    if (!row || !out) return;
+    if (!row || !out || !rd) return;
     const show = (k) => {
       rowEl.querySelectorAll("[data-k]").forEach((el) => el.classList.toggle("lit", el.dataset.k === k));
       rowEl.classList.toggle("focus", !!k);
@@ -250,8 +164,10 @@ export function mountCitizens(host, m, data) {
         out.classList.remove("on");
         return;
       }
-      const sh = row.shares?.[k], us = nat[rid]?.shares?.[k];
-      out.innerHTML = `${esc(sentence(rid, k, sh, us, m.city.name, rd.noun))}<small>${sh != null ? pct(sh, 1) : "–"} here${us != null ? ` · ${pct(us, 1)} in the U.S.` : ""}${row.counts?.[k] != null ? ` · ≈${compact(row.counts[k])} people` : ""}</small>`;
+      const grp = (groups[rid] || []).find((x) => x.key === k);
+      const sh = row.shares?.[k], ns = nat[rid]?.shares?.[k];
+      out.innerHTML = `${esc(sentence(grp, sh, ns, m.city.name, rd.noun))}<small>${esc(grp?.label || k)}: ${sh != null ? pct(sh, 1) : "withheld"} here${
+        ns != null ? ` · ${pct(ns, 1)} nationally` : ""}${row.counts?.[k] != null ? ` · ${int(row.counts[k])} ${esc(rd.noun[1])}` : ""}</small>`;
       out.classList.add("on");
     };
     let pinned = null;
@@ -265,7 +181,7 @@ export function mountCitizens(host, m, data) {
       if (el) show(el.dataset.k);
     });
     rowEl.addEventListener("focusout", () => show(pinned));
-    // A tap pins the category (phones have no hover); another tap on it lets go.
+    // A tap pins the group (phones have no hover); another tap lets go.
     rowEl.addEventListener("click", (e) => {
       const el = e.target.closest("[data-k]");
       if (!el) return;

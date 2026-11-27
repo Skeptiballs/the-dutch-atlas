@@ -1,5 +1,6 @@
-// Explorer: the generic slice-and-dice. Pick a level, any columns, filter, sort, plot any X / Y / size / colour,
-// brush points onto the map, and show a column as a map lens where one exists.
+// Explorer (the Cartographer): the generic slice-and-dice over the 342 gemeenten, the 40 cities and the 12 provinces.
+// Pick a level, any columns, filter, sort, plot any X / Y / size / colour, brush points onto the map, and show a column
+// as a map lens where one exists. A value CBS does not publish is "–" in the table and absent from the chart.
 import { esc, fin, colorScale, robustDomain, extent, RAMPS } from "../core/util.js";
 import { fmtValue, fmtShort, fmtCell, parseNum, count3, int } from "../core/fmt.js";
 import { rampLegend, swatchLegend } from "../core/charts.js";
@@ -9,44 +10,39 @@ import { section, segmented, selectBox, sourcesHtml, frameBtn } from "../core/vi
 import { rowsHighlight, extendData } from "../core/data.js";
 
 const DEFAULT_COLS = {
-  states: ["population", "growth", "gdp_pc", "median_income", "unemployment"],
-  metros: ["states", "population", "growth", "gdp_pc", "median_income"],
-  counties: ["state", "population", "density", "income", "poverty"],
+  provinces: ["population", "growth", "gdp_pc", "jobs", "born_abroad"],
+  cities: ["population", "growth", "jobs", "income", "home_value"],
+  gemeenten: ["province", "population", "density", "income", "degrees"],
 };
 const DEFAULT_XY = {
-  states: { x: "median_income", y: "growth", s: "population", c: "unemployment" },
-  metros: { x: "gdp_pc", y: "growth", s: "population", c: "median_income" },
-  counties: { x: "income", y: "bachelors", s: "population", c: "density" },
+  provinces: { x: "gdp_pc", y: "growth", s: "population", c: "aged65" },
+  cities: { x: "income", y: "growth", s: "population", c: "born_abroad" },
+  gemeenten: { x: "income", y: "degrees", s: "population", c: "density" },
 };
 // Table headers: short enough for a ~60 px column (they wrap to two lines; &shy; marks where a long word may break).
 const SHORT = {
-  population: "People", gdp_pc: "GDP per person", median_income: "Income", median_rent: "Rent", unemployment: "Unemploy&shy;ment",
-  affordability: "Home ÷ income", rent_burden: "Rent ÷ income", homeownership: "Home&shy;owners", land_km2: "Land area",
-  energy_mw: "Mapped power", foreign_born: "Born abroad", median_age: "Median age", uninsured: "Unin&shy;sured", broadband: "Broad&shy;band",
-  // county lenses, military, industry districts, citizens
-  faith_tradition: "Largest tradition", amenities: "Amen&shy;ities", mhlth: "Mental distress", loneliness: "Lone&shy;liness", disasters: "Disas&shy;ters",
-  veterans_pct: "Veterans share", armed_forces: "Armed forces", armed_forces_pct: "Armed forces share", mil_active: "Active duty",
-  mil_guard_reserve: "Guard & Reserve", mil_civilian: "DoD civilians", def_spending: "Defense $", def_per_resident: "Defense $ per resident",
-  def_pct_gdp: "Defense % of GDP", installations: "Instal&shy;lations", encampment: "Garrison", city_type: "City type", n_districts: "Districts (n)",
-  qcew_jobs: "Jobs (QCEW)", qcew_pay: "Pay (QCEW)", top_industry: "Top industry", top_lq: "Top LQ", cz_median_age: "Median age (1-yr)",
-  cz_degree: "Degree (1-yr)", cz_specialist: "Top citizen", cz_drove_alone: "Drive alone", cz_transit: "Transit", cz_home: "Work from home",
+  population: "Inhab&shy;itants", gdp_pc: "GDP per inhab.", gold: "Gold", jobs: "Jobs", jobs_per100: "Jobs per 100",
+  density: "Density", aged65: "Aged 65+", born_abroad: "Born abroad", income: "Income", home_value: "Home value",
+  low_income: "Low income", homeowners: "Home&shy;owners", degrees: "Degrees", wellbeing: "Well&shy;being", gp_distance: "To a GP",
+  solar: "Solar", height: "Height", woods: "Woods", farmland: "Farm&shy;land", built_up: "Built-up", energy_mw: "Mapped power",
+  gold_region: "Gold region", city: "City", hexes: "Hexes", gemeenten: "Gemeen&shy;ten",
+  city_type: "City type", n_districts: "Districts (n)", top_lq: "Top LQ", standout: "Standout",
 };
 const OPS = { num: [">", "≥", "<", "≤", "="], text: ["=", "contains", "≠"] };
 
 // Remember the explorer's setup per viewer (a convenience; the page works without it).
-const STORE = "advisors.explorer.v1";
+const STORE = "dutchatlas.explorer.v1";
 const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || "null"); } catch { return null; } };
 const save = (s) => { try { localStorage.setItem(STORE, JSON.stringify(s)); } catch { /* private mode */ } };
 
 export async function mount(ctx) {
   const { app, data, el, link } = ctx;
-  // Columns from the optional files (garrisons and defense $, industry districts, citizen mixes): loaded on demand,
-  // only when the Explorer opens, and added to the levels once.
-  await extendData(data, ["military", "districts", "citizens"]);
-  const avail = ["states", "metros", "counties"].filter((k) => data.levels[k]);
+  // Columns from the files that load on demand (districts, citizens), added to the cities once.
+  await extendData(data, ["districts", "citizens"]);
+  const avail = ["gemeenten", "cities", "provinces"].filter((k) => data.levels[k]);
   const saved = load() || {};
   const st = {
-    level: avail.includes(ctx.params.level) ? ctx.params.level : avail.includes(saved.level) ? saved.level : "metros",
+    level: avail.includes(ctx.params.level) ? ctx.params.level : avail.includes(saved.level) ? saved.level : avail[0],
     cols: { ...DEFAULT_COLS, ...(saved.cols || {}) },
     xy: { ...DEFAULT_XY, ...(saved.xy || {}) },
     filters: [],
@@ -57,7 +53,7 @@ export async function mount(ctx) {
   const L = () => data.levels[st.level];
 
   // --- controls -------------------------------------------------------------------------------------------------
-  const top = section(el, { title: "Explore the data", note: "Choose what to compare, filter it, sort the table, and plot any two columns. Hover a row or a point to see it on the map; drag across the chart to select a group." });
+  const top = section(el, { title: "Explore the figures", note: "Choose what to compare, filter it, sort the table and plot any two columns. Hover a row or a point to see it on the map; drag across the chart to select a group." });
   const lvRow = document.createElement("div");
   lvRow.className = "adv-row";
   top.appendChild(lvRow);
@@ -174,7 +170,7 @@ export async function mount(ctx) {
     ops.setAttribute("aria-label", "Comparison");
     const valIn = document.createElement("input");
     valIn.type = "text";
-    valIn.placeholder = "e.g. 1M, 25%, TX";
+    valIn.placeholder = "e.g. 100k, 25%";
     valIn.setAttribute("aria-label", "Value");
     const add = document.createElement("button");
     add.type = "button";
@@ -183,7 +179,7 @@ export async function mount(ctx) {
     const syncOps = () => {
       const f = L().field(fsel.value);
       ops.innerHTML = (numeric(f) ? OPS.num : OPS.text).map((o) => `<option>${esc(o)}</option>`).join("");
-      valIn.placeholder = numeric(f) ? (f.format === "pct" || f.format === "signed" ? "e.g. 25%" : f.format === "usd" || f.format === "money" ? "e.g. 80K" : "e.g. 1M") : st.level === "counties" ? "e.g. TX" : "text";
+      valIn.placeholder = numeric(f) ? (f.format === "pct" || f.format === "signed" ? "e.g. 25%" : f.format === "eur" || f.format === "money" ? "e.g. 40k" : "e.g. 100k") : "e.g. Utrecht";
     };
     fsel.select.addEventListener("change", syncOps);
     syncOps();
@@ -203,7 +199,7 @@ export async function mount(ctx) {
     // quick presets
     const presets = document.createElement("span");
     presets.className = "adv-presets";
-    const P = st.level === "counties" ? [["population", "≥", 1e5, "100K+ people"]] : [["population", "≥", 1e6, "1M+ people"], ["population", "≥", 2.5e5, "250K+"]];
+    const P = st.level === "gemeenten" ? [["population", "≥", 1e5, "100k+ people"], ["height", "<", 0, "Below NAP"]] : st.level === "cities" ? [["population", "≥", 2e5, "200k+ people"]] : [];
     presets.innerHTML = P.map((p, i) => `<button type="button" class="adv-mini" data-preset="${i}">${esc(p[3])}</button>`).join("");
     presets.addEventListener("click", (e) => {
       const i = e.target.closest("[data-preset]")?.dataset.preset;
@@ -237,15 +233,15 @@ export async function mount(ctx) {
     const sortKey = keys.includes("population") ? "population" : keys[0] || "name";
     const maxOf = (k) => { const e = extent(lv.rows.map((r) => val(r, k))); return e ? Math.max(Math.abs(e[0]), Math.abs(e[1])) : 1; };
     const cols = [
-      { key: "name", label: lv.field("name")?.label || "Name", align: "l", width: "minmax(92px,1.7fr)", value: (r) => r.name, html: (r) => `${esc(r.name)}${st.level !== "states" && r.sub ? ` <span class="sub">${esc(r.sub)}</span>` : ""}` },
+      { key: "name", label: lv.field("name")?.label || "Name", align: "l", width: "minmax(92px,1.7fr)", value: (r) => r.name, html: (r) => `${esc(r.name)}${st.level !== "provinces" && r.sub && !keys.includes("province") ? ` <span class="sub">${esc(r.sub)}</span>` : ""}` },
       ...keys.map((k) => {
         const f = lv.field(k);
         const title = `${f.label}${f.unit ? ` (${f.unit})` : ""}. Click to sort.`;
-        const short = SHORT[k] || (k.startsWith("y_") ? esc(f.label.replace(/ workers$/, "")) : null);
-        // The name column already carries the state as a suffix, so a state column goes first when space is short.
-        const isState = k === "state" || k === "states";
+        const short = SHORT[k] || (k.startsWith("y_") ? esc(f.label.replace(/ jobs$/, "")) : null);
+        // A province column goes first when space is short.
+        const isState = k === "province";
         return numeric(f)
-          ? { key: k, label: f.label, short, title, value: (r) => val(r, k), text: (r) => fmtCell(f.format, val(r, k), f.unit), tip: (r) => fmtF(f, val(r, k)), bar: k === sortKey ? { max: maxOf(k), color: "rgba(154,123,201,.32)" } : null }
+          ? { key: k, label: f.label, short, title, value: (r) => val(r, k), text: (r) => fmtCell(f.format, val(r, k), f.unit), tip: (r) => (val(r, k) == null ? "Not published" : fmtF(f, val(r, k))), bar: k === sortKey ? { max: maxOf(k), color: "rgba(134,168,163,.38)" } : null }
           : { key: k, label: f.label, short, title, align: "l", width: isState ? "minmax(0,.55fr)" : "minmax(0,.8fr)", hideBelow: isState ? 480 : 0, value: (r) => val(r, k), text: (r) => val(r, k) ?? "–" };
       }),
     ];
@@ -309,26 +305,28 @@ export async function mount(ctx) {
         const signed = fc.format === "signed";
         const cl = autoLog(fc.key, rows);
         const dom = robustDomain(rows.map((r) => val(r, fc.key)), 0.03, cl) || [0, 1];
-        const spec = signed ? { type: "div", domain: dom, mid: 0 } : { type: "seq", domain: dom, log: cl, ramp: fc.higher_is === "bad" ? RAMPS.heat : RAMPS.seq };
+        const spec = signed || fc.key === "height" ? { type: "div", domain: dom, mid: 0, ramp: fc.key === "height" ? RAMPS.sea.slice().reverse().concat(["#d3b66e", "#b5874c", "#7a5232"]) : RAMPS.div } : { type: "seq", domain: dom, log: cl, ramp: fc.higher_is === "bad" ? RAMPS.heat : RAMPS.seq };
         const cs = colorScale(spec);
         color = (c) => cs(c);
-        legendEl.innerHTML = rampLegend({ ramp: spec.ramp || RAMPS.div, domain: signed ? [-Math.max(...dom.map(Math.abs)), Math.max(...dom.map(Math.abs))] : dom, log: cl, fmt: (v) => fmtShort(fc.format, v), label: fc.label, mid: signed ? 0 : null });
+        const div = spec.type === "div";
+        legendEl.innerHTML = rampLegend({ ramp: spec.ramp || RAMPS.div, domain: div ? [-Math.max(...dom.map(Math.abs)), Math.max(...dom.map(Math.abs))] : dom, log: !div && cl, fmt: (v) => fmtShort(fc.format, v), label: fc.label, mid: div ? 0 : null });
       } else {
         const cats = [...new Set(rows.map((r) => val(r, fc.key)))].slice(0, 12);
-        const pal = ["#e0b54c", "#4a86d6", "#3f9c82", "#c46a4f", "#9a7bc9", "#6e9a3c", "#d98a2b", "#5fbfbf", "#c9a0c0", "#a3a3c2", "#e8774a", "#b9b06a"];
+        // the province washes and terrain tints of the atlas (NOTES §1)
+        const pal = ["#d38c80", "#d9b45a", "#8fae7a", "#8fa9b8", "#b392a8", "#e0c46a", "#9cb98a", "#cf9a83", "#86a8a3", "#dcbc5e", "#93b07f", "#d4917c"];
         const m = new Map(cats.map((c, i) => [c, pal[i]]));
-        color = (c) => m.get(c) || "#8b8070";
+        color = (c) => m.get(c) || "#c9bea4";
         const more = new Set(rows.map((r) => val(r, fc.key))).size > cats.length;
-        legendEl.innerHTML = swatchLegend([...cats.map((c) => ({ label: c ?? "–", color: m.get(c) })), ...(more ? [{ label: "others", color: "#8b8070" }] : [])], fc.label);
+        legendEl.innerHTML = swatchLegend([...cats.map((c) => ({ label: c ?? "–", color: m.get(c) })), ...(more ? [{ label: "others", color: "#c9bea4" }] : [])], fc.label);
       }
     }
-    const big = [...rows].sort((a, b) => (val(b, "population") || 0) - (val(a, "population") || 0)).slice(0, st.level === "states" ? 10 : 6).map((r) => r.key);
+    const big = [...rows].sort((a, b) => (val(b, "population") || 0) - (val(a, "population") || 0)).slice(0, st.level === "provinces" ? 12 : st.level === "cities" ? 8 : 6).map((r) => r.key);
     scatter.update({
       points: rows.map((r) => ({ key: r.key, x: val(r, xy.x), y: val(r, xy.y), s: fs ? val(r, xy.s) : null, c: fc ? val(r, xy.c) : null, label: r.name, sub: r.sub, row: r })),
       x: { label: fx.label, fmt: (v) => fmtShort(fx.format, v), log: lx },
       y: { label: fy.label, fmt: (v) => fmtShort(fy.format, v), log: ly },
-      size: fs && numeric(fs) ? { label: fs.label, fmt: (v) => fmtF(fs, v), max: st.level === "counties" ? 13 : 15, min: 1.6 } : null,
-      radius: st.level === "counties" ? 2.2 : 3.5,
+      size: fs && numeric(fs) ? { label: fs.label, fmt: (v) => fmtF(fs, v), max: st.level === "gemeenten" ? 13 : 16, min: st.level === "gemeenten" ? 1.6 : 3 } : null,
+      radius: st.level === "gemeenten" ? 2.4 : 4,
       color, colorLabel: fc?.label, colorFmt: (v) => (fc && numeric(fc) ? fmtF(fc, v) : String(v)),
       labels: big,
       refLines: [], refX: [], refY: [],
@@ -352,11 +350,11 @@ export async function mount(ctx) {
     if (!lensFields.length) lensRow.innerHTML = `<span class="adv-note">No map lens for these columns: hover and brush to see places on the map.</span>`;
     fieldInfo.innerHTML = [fx, fy, fs, fc].filter((f, i, a) => f && a.indexOf(f) === i).map((f) => `<p><b>${esc(f.label)}</b>${f.unit ? ` <span class="sub">${esc(f.unit)}</span>` : ""}: ${esc(f.description || "")}</p>`).join("");
     const srcIds = [fx, fy, fs, fc].filter(Boolean).map((f) => f.source).filter(Boolean);
-    srcEl.innerHTML = sourcesHtml(data, [...srcIds, st.level === "counties" ? "acs_5yr" : "acs_1yr"], [
-      "Columns marked ≈ are population-weighted means of county values: a fair guide, not the true median of the area.",
-      `Metro and state data are ${esc(data.vintage)}; county data are ${esc(data.countyVintage)}. GDP is BEA, counted where the work is done; jobs are counted where people live.`,
-      "Alaska and Hawaii are not on the map, so they are not in the tables.",
-      ...(st.level === "counties" && data.countiesOffMap ? [`${int(data.countiesOffMap)} small counties are smaller than one hex: they are in the table and chart but cannot be outlined on the map.`] : []),
+    srcEl.innerHTML = sourcesHtml(data, [...srcIds, "cbs_kerncijfers"], [
+      "Every figure is CBS's own for that area, or summed exactly from its gemeenten (a province's density, aged 65+ and born abroad); nothing is averaged into an estimate.",
+      "A city's Gold is its region's GDP, carried by the region's largest city; a city whose region another carries has none.",
+      "Height, woods, farmland and built-up are the means of a gemeente's hexes on the map, so a gemeente too small to own a hex has none.",
+      ...(st.level === "gemeenten" && data.offMap ? [`${int(data.offMap)} gemeenten are smaller than one hex: they are in the table and chart but cannot be outlined on the map.`] : []),
     ]);
   }
 
@@ -377,7 +375,7 @@ export async function mount(ctx) {
   function filterHighlight() {
     if (!st.filters.length) return null;
     const rows = filtered();
-    if (!rows.length || rows.length > (st.level === "counties" ? 1500 : 300)) return null;
+    if (!rows.length || rows.length > 300) return null;
     return rowsHighlight(L(), rows, { dim: true, ringMax: 12 });
   }
 
@@ -390,7 +388,7 @@ export async function mount(ctx) {
   function updateSummary() {
     const rows = filtered();
     const pop = rows.reduce((a, r) => a + (val(r, "population") || 0), 0);
-    summary.innerHTML = `<b>${int(rows.length)}</b> of ${int(L().rows.length)} ${esc(L().label.toLowerCase())} · ${count3(pop)} people${st.sel ? ` · <b>${int(st.sel.size)}</b> selected` : ""}`;
+    summary.innerHTML = `<b>${int(rows.length)}</b> of ${int(L().rows.length)} ${esc(L().label.toLowerCase())} · ${count3(pop)} inhabitants${st.sel ? ` · <b>${int(st.sel.size)}</b> selected` : ""}`;
   }
   function refresh() {
     renderChips();

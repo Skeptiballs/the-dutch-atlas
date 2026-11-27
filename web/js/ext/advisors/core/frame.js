@@ -19,7 +19,11 @@ export function mapArea(app) {
   const a = { ...(app.visibleArea?.() || { x0: 0, y0: 0, x1: cam.w, y1: cam.h }) };
   const ui = app.ui;
   if (isPhone()) {
-    if (ui?.isDockOpen?.("left") || ui?.isDockOpen?.("right")) a.y1 = Math.min(a.y1, cam.h * 0.45);
+    // A phone's dock is a bottom sheet: the map is what shows above its top edge (the advisors' sheet is taller).
+    if (ui?.isDockOpen?.("left") || ui?.isDockOpen?.("right")) {
+      const top = Math.min(...[...document.querySelectorAll(".app-dock")].filter((d) => !d.hidden).map((d) => d.getBoundingClientRect().top));
+      a.y1 = Math.min(a.y1, Number.isFinite(top) && top > 80 ? top : cam.h * 0.45);
+    }
   } else {
     const dl = ui?.isDockOpen?.("left") ? ui.dockWidth("left") || dockRect("left") : 0;
     const dr = ui?.isDockOpen?.("right") ? ui.dockWidth("right") || dockRect("right") : 0;

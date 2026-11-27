@@ -1,18 +1,12 @@
-"""Tile resources: the real power plants, mines and oil & gas plays, placed on the hex map.
+"""resources.json: the meaningful energy and heritage-industry sites of the Netherlands, placed on the hex map.
 
-Like strategic resources on a Civ tile, but only meaningful sites: each type has a size
-threshold (stated in its description). Wind, solar, battery and geothermal plants are
-usually split into many small EIA "plants" (Alta Wind I–XI, the Geysers' units), so those
-are summed per hex first, counting that fuel's capacity in every plant (so the batteries of a
-solar-plus-storage "hybrid" count as storage). Only generators in service (EIA status operating
-or standby) count. Oil and gas plays cover large areas, so they are thinned to a
-regular lattice of hexes (about one in four) so the map shows a field, not a wall of icons.
+Like strategic resources on a Civ tile, but only meaningful sites: each type has a published threshold (in its `description` and
+`threshold`). Types, in rank order (rarest first): nuclear, coal, gas and other power plants (Wikidata), gas fields (TNO INSPIRE), salt
+(TNO INSPIRE), offshore wind parks (Rijkswaterstaat), onshore wind per hex (RIVM) and historic windmills per hex (RCE).
+No military sites (decision D10). Unknown values are null, nothing is estimated.
 
-Each item is tagged with its state and (if any) the cities.json metro holding its hex's centre county,
-and `summary` totals the mapped sites per type, nationally and per state.
-
-`types` is listed in rank order (rarest/most significant first); the frontend can use that
-order when only one icon fits a cell.
+Each item has `province` (abbr of the province of its hex, null at sea), `gemeente` (CBS code) and `city` (cities.json id when the gemeente
+is one of the 40 cities, else null). `summary` totals the mapped sites per type, nationally and per province.
 """
 
 from __future__ import annotations
@@ -20,506 +14,562 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from pathlib import Path
 
-from ..core.geo import MapProjection, Shape
-from ..core.hexgrid import HexGrid
-from ..core.paths import WEB_DATA
-from ..core.store import load_interim, load_interim_payload, write_web
+from ..core.fetch import read_manifest
+from ..core.geo import douglas_peucker, multipolygon_centroid, ring_area
+from ..core.store import load_interim, write_web
+from . import sites as S
 
-REQUIRES = ["_world", "eia_860m", "eia_coal", "msha_mines", "eia_shale_plays", "census_boundaries",
-            "cbsa_delineation", "cities.json"]
+REQUIRES = ["_world", "cbs_gebieden", "rws_windparken", "rivm_windturbines", "wikidata_centrales", "tno_gasvelden", "tno_zout", "rce_molens",
+            "cities.json"]
 PRODUCES = ["resources.json"]
 
-# --- thresholds (MW = net summer capacity) -------------------------------------
-PLANT_MIN = {"hydro": 250, "coal": 1000, "gas": 1500, "pumped_storage": 1000}  # single plants, by fuel
-CLUSTER_MIN = {"wind": 500, "solar": 500, "battery": 400, "geothermal": 100}  # summed per hex
-COAL_MINE_MIN = 2_000_000  # short tons per year
-METAL_MIN_EMPLOYEES = 100
-STRATEGIC = {"rare_earths", "uranium", "lithium"}  # any active site with a real crew counts
-STRATEGIC_MIN_EMPLOYEES = 10
-OFFSHORE_RINGS = 3  # offshore wind snaps to US land up to this many hexes away (other sites: 1)
-LATTICE = 2  # oil/gas: keep hexes whose axial q and r are both multiples of this (1 in 4)
+# ---- thresholds: every number a rule uses is here, quoted in the type descriptions -------------------------------------------------
+PLANT_MIN_MW = 500  # power plants: Wikidata capacity of at least this (Borssele nuclear whatever its size)
+ONSHORE_MIN_MW = 50  # onshore wind: a hex with at least this many MW of turbines (about 36 hexes)
+ONSHORE_STEP = 3  # onshore wind icons: about one per 3x3 block of qualifying hexes, at least one per cluster of touching hexes
+MILL_MIN = 4  # windmills: a hex with at least this many existing windmills (about 31 hexes)
+GAS_MIN_KM2 = 40.0  # gas fields: outline area of at least this
+GAS_LATTICE = 3  # gas fields: about one hex in nine carries an icon
+TURBINE_SPACING_KM = 1.3  # offshore turbines drawn: no two closer than this
+OUTLINE_TOL_KM = 0.1  # offshore park outlines are simplified to this tolerance
+GRONINGEN = "GRO"  # INSPIRE local id of the Groningen field
+GRONINGEN_CLOSED = ("Production ended by law on 19 April 2024 (Wet sluiting Groningenveld); the field is shown as closed.")
 
-ENERGY_SRC = "eia_860m"
-THINNED = ("thinned to about one hex in four on a regular lattice where no two icons touch; a play too small to "
-           "hold a lattice hex gets one icon near its centre, or is named in its neighbours' tooltips.")
-IN_SERVICE = "Only generators in service (EIA status operating or standby) count; units out of service are left out."
-ONE_ICON = ("A plant that qualifies under several fuels is shown once, as its largest qualifying fuel; "
-            "the tooltip lists its other fuels.")
-CLUSTER = ("Plants are summed per hex (large projects are filed as many EIA plants), counting this technology's "
-           "capacity in every plant, including hybrids where it is not the main fuel.")
+STATUS_RANK = {"planned": 0, "under_construction": 1, "operational": 2}
+STATUS_OF = {"In gebruik": "operational", "In ontwikkeling": "under_construction", "In ontwerp": "planned"}
+# published polygon name -> wind farm family (the layer publishes the kavels (lots); the families are what the map shows)
+FAMILY = {
+    "Borssele Kavel I": "Borssele", "Borssele Kavel II": "Borssele", "Borssele Kavel III": "Borssele", "Borssele Kavel IV": "Borssele",
+    "Borssele Kavel V": "Borssele",
+    "HKZ Kavel I": "Hollandse Kust Zuid", "HKZ Kavel II": "Hollandse Kust Zuid", "HKZ Kavel III": "Hollandse Kust Zuid",
+    "HKZ Kavel IV": "Hollandse Kust Zuid", "HKN Kavel V": "Hollandse Kust Noord",
+    "HKW Kavel VI": "Hollandse Kust West", "HKW Kavel VII": "Hollandse Kust West",
+    "Gemini I": "Gemini", "Gemini II": "Gemini",
+    "NSW Offshore windpark Egmond aan Zee": "Egmond aan Zee", "Prinses Amalia Windparken": "Prinses Amalia", "Eneco Luchterduinen": "Luchterduinen",
+    "IJmuiden Ver Alpha": "IJmuiden Ver", "IJmuiden Ver Beta": "IJmuiden Ver", "IJmuiden Ver Gamma-A": "IJmuiden Ver",
+    "IJmuiden Ver Gamma-B": "IJmuiden Ver", "Nederwiek (zuid) kavel l-A": "Nederwiek",
+}
+ROMAN = {"1": "I", "2": "II", "3": "III", "4": "IV", "5": "V", "6": "VI", "7": "VII"}
+TURBINE_NAME = {"Buitengaats / Gemini I": "Gemini I", "ZeeEnergie / Gemini II": "Gemini II", "Luchterduinen": "Eneco Luchterduinen"}
 
-
-def _t(id, name, category, emoji, color, unit, description, source):
-    return {"id": id, "name": name, "category": category, "emoji": emoji, "icon": f"r-{id}", "color": color,
-            "unit": unit, "description": description, "source": source}
-
-
-def _metal(id, name, emoji, color, what):
-    if id in STRATEGIC:
-        rule = (f"Every active MSHA-registered site with at least {STRATEGIC_MIN_EMPLOYEES} employees, mills included, "
-                "as it is a scarce strategic mineral.")
-    else:
-        rule = (f"Active surface or underground mines with at least {METAL_MIN_EMPLOYEES} employees "
-                "(MSHA's reported headcount, the only size measure available for every mine).")
-    return _t(id, name, "mineral", emoji, color, "employees",
-              f"{what} {rule} Mines of the same commodity in one hex are combined. "
-              "Coordinates and employees are as reported to MSHA; some complexes report their head-office position.",
-              "msha_mines")
+FORBIDDEN = re.compile(r"militar|militair|defensie|defence|army|navy|marine corps|air ?force|vliegbasis|kazerne|legerplaats|garrison|barracks|\bnato\b", re.I)
 
 
+def _t(id, name, category, emoji, color, unit, threshold, description, source):
+    return {"id": id, "name": name, "category": category, "emoji": emoji, "icon": f"r-{id}", "color": color, "unit": unit,
+            "threshold": threshold, "description": description, "source": source}
+
+
+NOTE_POWER = ("Wikidata's coordinate and capacity; there is no official Dutch register of power plants, so a plant that Wikidata lists without a "
+              "capacity or a coordinate is not shown. Plants Wikidata marks as closed (dissolved, closed or retired) are left out.")
 TYPES = [
-    _t("nuclear", "Nuclear plant", "energy", "☢️", "#e8d44d", "MW",
-       "Every nuclear power plant with a reactor in service. Value is the plant's net summer capacity from EIA-860M. "
-       "Reactors out of service are not counted, so idle or restarting plants (e.g. Palisades, Crane/TMI-1) are not "
-       "shown until EIA lists them as operating again.", ENERGY_SRC),
-    _t("hydro", "Hydroelectric dam", "energy", "💧", "#3fa7d6", "MW",
-       f"Conventional hydro plants of at least {PLANT_MIN['hydro']:,} MW net summer capacity (EIA-860M). "
-       "Value is the whole plant's capacity; a dam EIA files as one plant per state (Hoover Dam) is shown once, "
-       f"summed. {IN_SERVICE}", ENERGY_SRC),
-    _t("coal_mine", "Coal mine", "mineral", "⛏️", "#4a4038", "short tons/yr",
-       f"Coal mines producing at least {COAL_MINE_MIN / 1e6:.0f} million short tons in the year "
-       "(EIA mine-level production, placed with MSHA mine coordinates).", "eia_coal"),
-    _metal("gold", "Gold mine", "🥇", "#d4af37", "Gold-ore mines."),
-    _metal("copper", "Copper mine", "🥉", "#b87333", "Copper-ore mines."),
-    _metal("iron", "Iron mine", "⛓️", "#8a4b2a", "Iron-ore (taconite) mines."),
-    _metal("silver", "Silver mine", "🥈", "#b8c0c8", "Silver-ore mines."),
-    _metal("platinum", "Platinum-group mine", "💍", "#9fb4c7", "Platinum and palladium mines."),
-    _metal("molybdenum", "Molybdenum mine", "🔩", "#6f7f8f", "Molybdenum-ore mines."),
-    _metal("lead_zinc", "Lead-zinc mine", "🪨", "#7d8a99", "Lead and zinc mines."),
-    _metal("rare_earths", "Rare-earth mine", "🧲", "#b05fc7", "Rare-earth ore mines."),
-    _metal("uranium", "Uranium mine/mill", "⚛️", "#6fcf3f",
-           "Uranium mines and mills (in-situ recovery wellfields are mostly not in MSHA's list)."),
-    _metal("lithium", "Lithium mine", "🧪", "#c7e3f0", "Lithium mineral mines (brine operations are not listed)."),
-    _t("coal_plant", "Coal power plant", "energy", "🏭", "#5a5a5a", "MW",
-       f"Plants with at least {PLANT_MIN['coal']:,} MW of coal capacity (EIA-860M). "
-       f"Value is the whole plant's capacity. {ONE_ICON} {IN_SERVICE}", ENERGY_SRC),
-    _t("gas_plant", "Gas power plant", "energy", "⚡", "#f08a24", "MW",
-       f"Plants with at least {PLANT_MIN['gas']:,} MW of natural-gas capacity (EIA-860M). "
-       f"Value is the whole plant's capacity. {ONE_ICON} {IN_SERVICE}", ENERGY_SRC),
-    _t("geothermal", "Geothermal field", "energy", "♨️", "#d9534f", "MW",
-       f"Geothermal capacity, shown where a hex totals at least {CLUSTER_MIN['geothermal']} MW (EIA-860M). "
-       f"{CLUSTER} {IN_SERVICE}", ENERGY_SRC),
-    _t("pumped_storage", "Pumped-storage hydro", "energy", "🔄", "#2f7fb8", "MW",
-       f"Pumped-storage plants of at least {PLANT_MIN['pumped_storage']:,} MW (EIA-860M): grid batteries "
-       f"made of two reservoirs. {IN_SERVICE}", ENERGY_SRC),
-    _t("wind", "Wind farms", "energy", "🌬️", "#9fd8cb", "MW",
-       f"Wind capacity, shown where a hex totals at least {CLUSTER_MIN['wind']} MW net summer capacity (EIA-860M). "
-       f"{CLUSTER} Offshore wind farms are placed on the nearest US coastal hex (up to {OFFSHORE_RINGS} hexes away). "
-       f"{IN_SERVICE}", ENERGY_SRC),
-    _t("solar", "Solar farms", "energy", "☀️", "#ffc93c", "MW",
-       f"Utility-scale solar capacity, shown where a hex totals at least {CLUSTER_MIN['solar']} MW net summer "
-       f"capacity (EIA-860M; rooftop solar is not included). {CLUSTER} {IN_SERVICE}", ENERGY_SRC),
-    _t("battery", "Battery storage", "energy", "🔋", "#7bc96f", "MW",
-       f"Battery-storage capacity, shown where a hex totals at least {CLUSTER_MIN['battery']} MW (EIA-860M). "
-       f"{CLUSTER} {IN_SERVICE}", ENERGY_SRC),
-    _t("oil", "Oil (shale play)", "energy", "🛢️", "#3a2f2a", "km² play area",
-       "Hexes inside a major tight-oil play (Permian, Bakken/Three Forks, Eagle Ford, Niobrara), "
-       f"{THINNED} Oil vs gas follows EIA's tight-oil and shale-gas production charts. "
-       "Outlines are geological plays, not production; value is the play's area.", "eia_shale_plays"),
-    _t("gas", "Natural gas (shale play)", "energy", "🔥", "#8fb3c9", "km² play area",
-       "Hexes inside a major shale-gas play (Marcellus, Utica, Haynesville, Barnett, Fayetteville, Woodford, Mancos), "
-       f"{THINNED} Outlines are geological plays, not production; "
-       "value is the play's area.", "eia_shale_plays"),
+    _t("nuclear", "Nuclear plant", "energy", "☢️", "#e8d44d", "MW", f"Borssele, whatever its size",
+       f"The nuclear power plant of Borssele, shown whatever its capacity. Value is Wikidata's installed capacity. {NOTE_POWER}", "wikidata_centrales"),
+    _t("coal_plant", "Coal power plant", "energy", "🏭", "#5a5a5a", "MW", f"{PLANT_MIN_MW} MW or more, Wikidata class coal-fired",
+       f"Coal-fired power stations of at least {PLANT_MIN_MW} MW. Value is the installed capacity. {NOTE_POWER}", "wikidata_centrales"),
+    _t("gas_plant", "Gas power plant", "energy", "⚡", "#f08a24", "MW", f"{PLANT_MIN_MW} MW or more, Wikidata class gas-fired or combined cycle",
+       f"Gas-fired power stations (including combined-cycle plants) of at least {PLANT_MIN_MW} MW. Value is the installed capacity. {NOTE_POWER}",
+       "wikidata_centrales"),
+    _t("power_plant", "Power station (fuel not recorded)", "energy", "🔌", "#8a8f98", "MW", f"{PLANT_MIN_MW} MW or more, fuel unknown or mixed",
+       f"Power stations of at least {PLANT_MIN_MW} MW whose Wikidata record names no single fuel (or names several). The fuel field is null "
+       f"or lists them. Value is the installed capacity. {NOTE_POWER}", "wikidata_centrales"),
+    _t("gas_field", "Natural gas field", "energy", "🔥", "#8fb3c9", "km² field area", f"outline of {GAS_MIN_KM2:.0f} km² or more",
+       f"Gas fields with an outline of at least {GAS_MIN_KM2:.0f} km² (TNO's INSPIRE layer). Each field covers several hexes, so the icons are thinned "
+       f"to about one hex in {GAS_LATTICE * GAS_LATTICE} on a regular lattice where no two icons touch; a field too small to hold a lattice hex gets one icon near "
+       "its centre. Groningen is marked closed: production ended by law on 19 April 2024. The layer has no production or status figure, so "
+       "value is the field's outline area, not what it produced; reserves as last determined (2012-2016) are in the item's detail.", "tno_gasvelden"),
+    _t("salt", "Salt production", "mineral", "🧂", "#e9e4d8", "kt cumulative", "a salt field with at least one operating well",
+       "Salt fields (brine production in solution-mined caverns) with at least one well that TNO lists as operating. One icon per field at the "
+       "centre of its operating wells. Value is the cumulative salt production of all the field's wells, as published (thousand tonnes), "
+       "not annual output.", "tno_zout"),
+    _t("wind_offshore", "Offshore wind park", "energy", "🌬️", "#6fb3c9", "turbines", "every wind farm family in the Rijkswaterstaat layer",
+       "Every offshore wind park of the permitted-wind-farms layer, one item per farm family (Borssele, Hollandse Kust Zuid / Noord / West, Egmond "
+       "aan Zee, Prinses Amalia, Luchterduinen, IJmuiden Ver, Nederwiek, Gemini). Status is operational, under construction or planned (the layer's "
+       "In gebruik / In ontwikkeling / In ontwerp); a family takes its most advanced part's status. Value is the number of turbines the layer "
+       "lists (none yet for farms under development); the layer has no capacity. `outline` is the park outline and `turbine_pts` a thinned set of "
+       f"turbine positions (no two within {TURBINE_SPACING_KM} km) for drawing. Gemini lies north of the map frame and is kept with offmap: true.",
+       "rws_windparken"),
+    _t("wind_onshore", "Onshore wind", "energy", "💨", "#9fd8cb", "MW", f"a hex with {ONSHORE_MIN_MW} MW or more",
+       f"Hexes holding at least {ONSHORE_MIN_MW} MW of wind turbines on land or inland water (RIVM, rated power per turbine). Value is the sum of the "
+       "hex's turbines; the item sits at the power-weighted centre of those turbines.", "rivm_windturbines"),
+    _t("windmill", "Historic windmills", "heritage", "🌾", "#d9c9a0", "mills", f"a hex with {MILL_MIN} or more existing windmills",
+       f"Hexes with at least {MILL_MIN} windmills that the RCE (Vereniging De Hollandsche Molen) lists as existing (bestaand); restored ruins and "
+       "lost mills do not count, nor do water and horse mills. Value is the number of mills in the hex.", "rce_molens"),
 ]
 RANK = {t["id"]: i for i, t in enumerate(TYPES)}
-
-# Major plays (EIA's tight-oil / shale-gas production-by-play series) → kind, in priority order: where plays
-# overlap, the first listed names the hex (Bakken over Three Forks, Marcellus over Utica) and the others go in
-# the detail. Keyed (basin, play); play None matches every play in the basin. Minor plays (Antrim, New Albany,
-# Devonian Ohio shale, ...) are left out.
-PLAYS = [
-    (("Williston", "Bakken"), "oil"),
-    (("Williston", "Three Forks"), "oil"),
-    (("Permian", "Wolfcamp - Midland"), "oil"),
-    (("Permian", "Spraberry"), "oil"),
-    (("Permian", "Wolfcamp"), "oil"),
-    (("Permian", "Bone Spring"), "oil"),
-    (("Permian", None), "oil"),
-    (("Western Gulf", "Eagle Ford"), "oil"),
-    (("Denver Basin", "Niobrara"), "oil"),
-    (("Powder River", "Niobrara"), "oil"),
-    (("Powder River", "Niobrara- Mowry"), "oil"),
-    (("Appalachian", "Marcellus"), "gas"),
-    (("Appalachian", "Utica"), "gas"),
-    (("TX-LA-MS Salt Basin", "Haynesville-Bossier"), "gas"),
-    (("Ft. Worth", "Barnett"), "gas"),
-    (("Arkoma", "Fayetteville"), "gas"),
-    (("Arkoma", "Woodford-Caney"), "gas"),
-    (("Anadarko", "Woodford"), "gas"),
-    (("Ardmore", "Woodford"), "gas"),
-    (("Uinta", "Mancos"), "gas"),
-]
-BASIN_LABEL = {"Permian": "Permian Basin", "Williston": "Williston Basin"}
+NOT_ADDITIVE = {"gas_field"}  # each item carries its field's whole area
+SUMMARY_NOTE = ("Totals of the mapped sites only: each type has a threshold (see its description), so these are not the nation's or a province's "
+                "full capacity or output. Gas-field values are outline areas and are not summed; offshore wind has no province.")
 
 
-def _fmt(n: float) -> str:
-    return f"{n:,.0f}"
+# ----------------------------------------------------------------------------- helpers (pure, tested)
+
+
+def fuel_of(rec: dict) -> list[str]:
+    """Fuels of a Wikidata power station from its classes (P31) and 'powered by' (P516): nuclear, coal, gas, biomass; [] if it names none."""
+    text = " ".join(rec["classes"] + rec["powered_by"])
+    out = []
+    if "nuclear" in text or "uranium" in text:
+        out.append("nuclear")
+    if "coal" in text:
+        out.append("coal")
+    if re.search(r"\bgas\b|gas-fired|gas turbine|combined cycle|natural gas", text):
+        out.append("gas")
+    if "biomass" in text:
+        out.append("biomass")
+    return out
+
+
+def is_closed(rec: dict, as_of: str) -> bool:
+    """Wikidata says the plant ended: a dissolution, official closure or service-retirement date on or before `as_of` (ISO date)."""
+    return any(d <= as_of for d in rec["dissolved"] + rec["closed"] + rec["retired"])
+
+
+def plant_type(fuels: list[str]) -> str:
+    return {"nuclear": "nuclear", "coal": "coal_plant", "gas": "gas_plant"}.get(fuels[0], "power_plant") if len(fuels) == 1 else "power_plant"
+
+
+def plant_selected(rec: dict, fuels: list[str]) -> bool:
+    """500 MW or more by Wikidata's capacity (the largest value if it has several), or a nuclear plant whatever its size (it needs a coordinate)."""
+    if not rec["coords"]:
+        return False
+    return "nuclear" in fuels or (bool(rec["capacities"]) and max(rec["capacities"]) >= PLANT_MIN_MW)
+
+
+def hexes_over(per_cell: dict, key: int, minimum: float) -> list[int]:
+    """Cells whose total (value index `key`) is at least `minimum`, in cell order."""
+    return sorted(c for c, v in per_cell.items() if v[key] >= minimum)
+
+
+def family_of(polygon_name: str) -> str:
+    return FAMILY.get(polygon_name, polygon_name)
+
+
+def turbine_polygon(name: str) -> str:
+    """The published polygon name for a turbine point's `naam` ('HKZ_3' -> 'HKZ Kavel III', 'Borssele II' -> 'Borssele Kavel II')."""
+    m = re.fullmatch(r"Borssele (I|II|III|IV|V)", name)
+    if m:
+        return f"Borssele Kavel {m.group(1)}"
+    m = re.fullmatch(r"HK([ZNW])_(\d)", name)
+    if m:
+        return f"HK{m.group(1)} Kavel {ROMAN[m.group(2)]}"
+    return TURBINE_NAME.get(name, name)
+
+
+def most_advanced(statuses: list[str]) -> str:
+    return max(statuses, key=STATUS_RANK.get)
 
 
 def _n(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def _years(y) -> str:
-    return "" if not y else (f", online {y[0]}" if y[0] == y[1] else f", online {y[0]}–{y[1]}")
+def _flat(pts, nd=2) -> list:
+    return [round(v, nd) for p in pts for v in p]
 
 
-GENERIC = {"solar", "wind", "energy", "project", "farm", "center", "the", "battery", "storage", "power", "bess",
-           "llc", "ranch", "county", "geothermal", "plant", "unit"}
-MINE_KIND = {"Surface": "Surface mine", "Underground": "Underground mine", "Facility": "Mill / processing plant"}
+def _polygon_area(poly: list) -> float:
+    return abs(ring_area(poly[0])) - sum(abs(ring_area(h)) for h in poly[1:])
 
 
-_SUFFIX = re.compile(r",?\s+(LLC|LL|L|Inc\.?|LP|L\.P\.)$", re.I)
+def _item(type_id, name, x, y, cell, value, detail, **extra):
+    return {"type": type_id, "name": name, "x": x, "y": y, "cell": cell, "value": value, "detail": detail, **extra}
 
 
-def _tidy(name: str, recase: bool = False) -> str:
-    """Display form of a filed name: drop company suffixes ('Desert Sunlight 300, LLC', EIA's truncated
-    'Peabody Powder River Mining Ll') and fix ALL CAPS ('STILLWATER MINE' → 'Stillwater Mine')."""
-    name = _SUFFIX.sub("", " ".join(name.split())).rstrip(",")
-    return name.title() if recase and name.isupper() else name
+# ----------------------------------------------------------------------------- builders per type
 
 
-def _cluster_name(group: list[tuple[str, float]]) -> str | None:
-    """A shared project name for (plant name, MW) pairs: the two-word prefix holding most of the MW,
-    used when at least two plants and 40% of the capacity carry it ('Alta Wind V', 'Alta Wind X' → 'Alta Wind')."""
-    by_prefix = defaultdict(lambda: [0, 0.0])
-    for name, mw in group:
-        words = name.split()[:2]
-        if len(words) == 2 and any(w.lower().strip(",") not in GENERIC for w in words):
-            key = " ".join(words).rstrip(",")
-            by_prefix[key][0] += 1
-            by_prefix[key][1] += mw
-    if not by_prefix:
-        return None
-    prefix, (n, mw) = max(by_prefix.items(), key=lambda kv: kv[1][1])
-    total = sum(mw for _, mw in group)
-    return prefix if n >= 2 and mw >= 0.4 * total else None
+# Documented corrections where Wikidata lags reality (name substring -> reason). Each is left out of the map; the reason is kept in notes.
+PLANT_OVERRIDES = {
+    "Hemweg": "Left out: its coal unit (Hemweg 8) closed in December 2019 under the Dutch coal phase-out law, and the remaining gas unit "
+              "is below the 500 MW threshold. Wikidata still lists the combined capacity.",
+}
 
 
-class Placer:
-    """lon/lat → (x, y, US land cell). Points just offshore snap to a nearby US land hex.
-
-    x/y are the true position; build() reconciles them with the cell at the end (see _settle).
-    """
-
-    def __init__(self, world):
-        self.proj = MapProjection(**world["projection"])
-        self.grid = HexGrid(**world["grid"])
-        self.owner = world["owner"]
-
-    def land_cell(self, x, y, rings: int = 1) -> int:
-        """The US land cell at x/y, else the nearest one in the first ring (up to `rings`) holding any; -1 if none."""
-        cell = self.grid.cell_at(x, y)
-        if cell < 0:
-            return -1
-        if self.owner[cell] >= 0:
-            return cell
-        seen, frontier = {cell}, [cell]
-        for _ in range(rings):
-            ring = []
-            for c in frontier:
-                for n in self.grid.neighbours(c):
-                    if n not in seen:
-                        seen.add(n)
-                        ring.append(n)
-            land = [n for n in ring if self.owner[n] >= 0]
-            if land:
-                return min(land, key=lambda n: _dist2(self.grid.center(*self.grid.col_row(n)), (x, y)))
-            frontier = ring
-        return -1
-
-    def __call__(self, lon, lat, rings: int = 1):
-        x, y = self.proj(lon, lat)
-        return x, y, self.land_cell(x, y, rings)
-
-
-def _dist2(a, b) -> float:
-    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
-
-
-def _item(type_id, name, x, y, cell, value, detail, state=None):
-    """`state`: the state the source files the site under (abbr or full name), used by locate(); not published."""
-    return {"type": type_id, "name": _tidy(name), "x": x, "y": y, "cell": cell, "value": value, "detail": detail,
-            "_state": state}
-
-
-PLANT_TYPE = {"coal": "coal_plant", "gas": "gas_plant"}
-_STATE_TAG = re.compile(r"\s*\([A-Z]{2}\)$")  # 'Hoover Dam (AZ)' → 'Hoover Dam'
-
-
-def _wmean(group, weight) -> tuple[float, float]:
-    """Weighted mean x/y of (plant, x, y, ...) tuples."""
-    total = sum(weight(g[0]) for g in group) or 1
-    return (sum(g[1] * weight(g[0]) for g in group) / total, sum(g[2] * weight(g[0]) for g in group) / total)
-
-
-def power_plants(place: Placer) -> list[dict]:
-    plants = load_interim("eia_860m")["plants"]
-    singles = defaultdict(list)  # (type, cell, name without state tag) → [(plant, x, y, fuel)]
-    clusters = defaultdict(list)  # (category, cell) → [(plant, x, y)]
-    for p in plants:
-        fuels = p["fuels"]  # sorted by MW, largest first
-        x, y, cell = place(p["lon"], p["lat"], rings=OFFSHORE_RINGS if p.get("offshore") else 1)
+def power_plants(P: S.Placer, as_of: str) -> tuple[list[dict], dict]:
+    items, notes = [], {"closed_left_out": [], "no_capacity_or_coordinate": [], "overridden": {}}
+    for rec in load_interim("wikidata_centrales")["items"]:
+        fuels = fuel_of(rec)
+        override = next((why for key, why in PLANT_OVERRIDES.items() if key.lower() in rec["name"].lower()), None)
+        if override:
+            notes["overridden"][rec["name"]] = override
+            continue
+        if is_closed(rec, as_of):
+            if rec["capacities"] and max(rec["capacities"]) >= PLANT_MIN_MW or "nuclear" in fuels:
+                notes["closed_left_out"].append(rec["name"])
+            continue
+        if not plant_selected(rec, fuels):
+            if "nuclear" in fuels or (rec["capacities"] and max(rec["capacities"]) >= PLANT_MIN_MW):
+                notes["no_capacity_or_coordinate"].append(rec["name"])
+            continue
+        lon, lat = rec["coords"][0]
+        x, y = P.km(lon, lat)
+        cell = P.site(x, y, land=True)
         if cell < 0:
             continue
-        if "nuclear" in fuels:
-            fuel = "nuclear"
-        else:  # the largest fuel meeting its threshold (Jim Bridger: 1,070 MW gas, 1,049 MW coal → coal plant)
-            fuel = next((k for k, f in fuels.items() if k in PLANT_MIN and f["mw"] >= PLANT_MIN[k]), None)
-        if fuel:
-            singles[(PLANT_TYPE.get(fuel, fuel), cell, _STATE_TAG.sub("", p["name"]))].append((p, x, y, fuel))
-        for cat in CLUSTER_MIN.keys() & fuels.keys():
-            clusters[(cat, cell)].append((p, x, y))
+        cap = max(rec["capacities"]) if rec["capacities"] else None
+        value = round(cap) if cap is not None else None
+        detail = f"Wikidata {rec['qid']}" + (f", capacity {cap:g} MW" if cap is not None else ", no capacity recorded")
+        if len(rec["capacities"]) > 1:
+            detail += f" (Wikidata lists {', '.join(f'{c:g}' for c in rec['capacities'])} MW; the largest is used)"
+        if len(rec["coords"]) > 1:
+            detail += f"; {len(rec['coords'])} coordinates recorded, the first is used"
+        items.append(_item(plant_type(fuels), rec["name"], x, y, cell, value, detail, qid=rec["qid"], fuel="/".join(fuels) if fuels else None,
+                           capacity_values=rec["capacities"] if len(rec["capacities"]) > 1 else None))
+    return items, notes
 
+
+def offshore_wind(P: S.Placer) -> list[dict]:
+    d = load_interim("rws_windparken")
+    fam_parts = defaultdict(list)
+    for p in d["parks"]:
+        fam_parts[family_of(p["name"])].append(p)
+    turbines = defaultdict(list)  # family -> [(lon, lat)]
+    part_turbines = defaultdict(list)  # polygon name -> statuses of its turbine points
+    for pt in d["points"]:
+        if pt["kind"] != "Turbine":
+            continue
+        poly = turbine_polygon(pt["name"])
+        turbines[family_of(poly)].append((pt["lon"], pt["lat"]))
+        part_turbines[poly].append(pt["status"])
     items = []
-    for (t, cell, base), group in singles.items():
-        # usually one plant; several only where EIA files one site per state (Hoover Dam (AZ) + (NV))
-        group.sort(key=lambda g: -g[0]["mw"])
-        lead, fuel = group[0][0], group[0][3]
-        mw = sum(g[0]["mw"] for g in group)
-        x, y = _wmean(group, lambda p: p["mw"])
-        gens = sum(g[0]["fuels"][fuel]["generators"] for g in group)
-        spans = [g[0]["fuels"][fuel]["years"] for g in group if g[0]["fuels"][fuel]["years"]]
-        years = [min(y0 for y0, _ in spans), max(y1 for _, y1 in spans)] if spans else None
-        others = defaultdict(float)
-        for g in group:
-            for k, v in g[0]["fuels"].items():
-                if k != fuel:
-                    others[k] += v["mw"]
-        also = [f"{k.replace('_', ' ')} {_fmt(v)} MW" for k, v in sorted(others.items(), key=lambda kv: -kv[1]) if v >= 1]
-        idle = sum(g[0].get("idle_mw", 0) for g in group)
-        states = "/".join(dict.fromkeys(g[0]["state"] for g in group))
-        detail = (f"{_n(gens, 'reactor' if fuel == 'nuclear' else 'generator')}{_years(years)}, "
-                  f"{lead['operator']}, {states}"
-                  + (f"; also {', '.join(also)}" if also else "")
-                  + (f"; {_fmt(idle)} MW out of service" if idle >= 1 else ""))
-        items.append(_item(t, base if len(group) > 1 else lead["name"], x, y, cell, round(mw), detail, lead["state"]))
-
-    for (cat, cell), group in clusters.items():
-        mw = sum(p["fuels"][cat]["mw"] for p, _, _ in group)
-        if mw < CLUSTER_MIN[cat]:
-            continue
-        group.sort(key=lambda g: -g[0]["fuels"][cat]["mw"])
-        x, y = _wmean(group, lambda p: p["fuels"][cat]["mw"])
-        lead = group[0][0]
-        operators = list(dict.fromkeys(p["operator"] for p, _, _ in group))
-        if len(group) == 1:
-            name = lead["name"]
-            detail = f"{_n(lead['fuels'][cat]['generators'], 'generator')}{_years(lead['fuels'][cat]['years'])}, " \
-                     f"{lead['operator']}, {lead['state']}"
-        else:
-            name = _cluster_name([(p["name"], p["fuels"][cat]["mw"]) for p, _, _ in group]) \
-                or f"{_tidy(lead['name'])} (+{len(group) - 1})"
-            ops = ", ".join(_tidy(o) for o in operators[:2]) + (f" and {len(operators) - 2} more" if len(operators) > 2 else "")
-            detail = f"{len(group)} plants incl. {lead['name']} ({_fmt(lead['fuels'][cat]['mw'])} MW); {ops}; {lead['state']}"
-        if cat == "wind" and any(p.get("offshore") for p, _, _ in group):
-            detail += "; offshore, shown on the nearest coast hex"
-        hybrid = defaultdict(float)  # main fuel → this technology's MW at plants mainly running on that fuel
-        for p, _, _ in group:
-            if (main := next(iter(p["fuels"]))) != cat:
-                hybrid[main.replace("_", " ")] += p["fuels"][cat]["mw"]
-        if hybrid:
-            detail += f"; {_fmt(sum(hybrid.values()))} MW at plants mainly {' or '.join(sorted(hybrid))}"
-        items.append(_item(cat, name, x, y, cell, round(mw), detail, lead["state"]))
+    for fam, parts in sorted(fam_parts.items()):
+        rings_km, areas, statuses, part_info = [], [], [], []
+        owners = []
+        for p in parts:
+            st = STATUS_OF.get(p["status"], "planned")
+            if part_turbines.get(p["name"]) and all(s == "In gebruik" for s in part_turbines[p["name"]]):
+                st = "operational"  # its turbines are listed as in service although the polygon says in development
+            statuses.append(st)
+            part_info.append({"name": p["name"], "status": st, "status_raw": p["status"], "km2": round(p["km2"], 1) if p["km2"] else None,
+                              "turbines": len(part_turbines.get(p["name"], []))})
+            if p["owner"] and p["owner"] not in owners:
+                owners.append(p["owner"])
+            for poly in p["polygons"]:
+                polygon = [[P.km(lo, la) for lo, la in ring] for ring in poly]
+                areas.append((polygon, p["km2"] or 0))
+                rings_km.append(polygon)
+        outline = []
+        for polygon in rings_km:
+            rings = []
+            for ring in polygon:
+                r = douglas_peucker(ring + [ring[0]], OUTLINE_TOL_KM)[:-1] if len(ring) > 3 else ring
+                if len(r) >= 3:
+                    rings.append(_flat(r))
+            if rings:
+                outline.append(rings)
+        c = multipolygon_centroid([[r for r in poly] for poly in rings_km])
+        x, y = (c[0], c[1]) if c else rings_km[0][0][0]
+        in_frame = 0 <= x <= P.grid.cols * P.grid.radius * 3 ** 0.5 and 0 <= y <= (P.grid.rows - 1) * 1.5 * P.grid.radius
+        cell = P.site(x, y, land=False) if in_frame else -1
+        offmap = cell < 0
+        pts = [P.km(lo, la) for lo, la in turbines.get(fam, [])]
+        keep = S.thin_points(pts, TURBINE_SPACING_KM)
+        n_t = len(pts)
+        status = most_advanced(statuses)
+        area = round(sum(p["km2"] or 0 for p in parts), 1)
+        detail = (f"{status.replace('_', ' ')}; {_n(len(parts), 'lot')}, {area:g} km²; "
+                  + (f"{_n(n_t, 'turbine')}" if n_t else "no turbines built yet")
+                  + (f"; {', '.join(owners[:2])}" if owners else ""))
+        items.append(_item("wind_offshore", fam, x, y, None if offmap else cell, n_t, detail, status=status, offmap=offmap,
+                           turbines=n_t, area_km2=area, owner=owners[0] if owners else None, parts=part_info, outline=outline,
+                           turbine_pts=_flat([pts[i] for i in keep]), turbine_pts_kept=len(keep)))
     return items
 
 
-def coal_mines(place: Placer) -> tuple[list[dict], list[str]]:
-    coal = load_interim("eia_coal")
-    coords = load_interim("msha_mines")["coal"]
-    items, missing = [], []
-    for m in coal["mines"]:
-        if m["tons"] < COAL_MINE_MIN:
+def onshore_wind(P: S.Placer) -> tuple[list[dict], dict]:
+    src = load_interim("rivm_windturbines")
+    per_cell = defaultdict(lambda: [0.0, 0, 0.0, 0.0])  # MW, turbines, sum(mw*x), sum(mw*y)
+    for lon, lat, kw, _ground in src["turbines"]:
+        x, y = P.km(lon, lat)
+        c = P.site(x, y, land=True)
+        if c < 0:
             continue
-        ll = coords.get(m["msha_id"])
-        if not ll:
-            missing.append(m["name"])
+        mw = (kw or 0) / 1000
+        h = per_cell[c]
+        h[0] += mw
+        h[1] += 1
+        h[2] += mw * x
+        h[3] += mw * y
+    names = {g["code"]: g["name"] for g in load_interim("cbs_gebieden")["gemeenten"]}
+    # Qualifying hexes touch each other in wind regions (Flevoland, the Wieringermeer), which drew a dense grid of icons. Group touching
+    # hexes into clusters and keep about one icon per ONSHORE_STEP^2 hexes (the gas-field lattice rule, at least one per cluster); every
+    # qualifying hex's MW and turbines go to the nearest kept icon of its cluster, so the totals are unchanged.
+    qual = set(hexes_over(per_cell, 0, ONSHORE_MIN_MW))
+    clusters, seen = [], set()
+    for c in sorted(qual):
+        if c in seen:
             continue
-        x, y, cell = place(ll[1], ll[0])
-        if cell < 0:
-            continue
-        emp = f", {_fmt(m['employees'])} employees" if m["employees"] else ""
-        items.append(_item("coal_mine", m["name"], x, y, cell, m["tons"],
-                           f"{m['type']} mine, {_tidy(m['operator'])}{emp}, {m['county']} County, {m['state']} ({coal['year']})",
-                           m["state"]))
-    return items, missing
-
-
-def metal_mines(place: Placer) -> list[dict]:
-    groups = defaultdict(list)
-    for m in load_interim("msha_mines")["metal"]:
-        c = m["commodity"]
-        if m["status"] != "Active":
-            continue
-        if c in STRATEGIC:
-            if (m["employees"] or 0) < STRATEGIC_MIN_EMPLOYEES:
-                continue
-        elif m["type"] == "Facility" or (m["employees"] or 0) < METAL_MIN_EMPLOYEES:
-            continue
-        x, y, cell = place(m["lon"], m["lat"])
-        if cell >= 0:
-            groups[(c, cell)].append((m, x, y))
+        stack, comp = [c], []
+        seen.add(c)
+        while stack:
+            h = stack.pop()
+            comp.append(h)
+            for nb in P.grid.neighbours(h):
+                if nb in qual and nb not in seen:
+                    seen.add(nb)
+                    stack.append(nb)
+        clusters.append(sorted(comp))
+    keep = S.thin_cells(P.grid, {i: comp for i, comp in enumerate(clusters)}, step=ONSHORE_STEP)
     items = []
-    for (c, cell), group in groups.items():
-        group.sort(key=lambda g: -(g[0]["employees"] or 0))
-        lead, x, y = group[0]
-        emp = [m["employees"] for m, _, _ in group if m["employees"] is not None]
-        value = sum(emp) if emp else None
-        owner = lead["controller"] or lead["operator"]
-        if len(group) == 1:
-            detail = f"{MINE_KIND.get(lead['type'], lead['type'])}, {owner}, {lead['state']}"
-        else:
-            others = ", ".join(_tidy(m["name"], recase=True) for m, _, _ in group[1:4])
-            detail = f"{len(group)} sites incl. {others}; {owner}, {lead['state']}"
-        items.append(_item(c, _tidy(lead["name"], recase=True), x, y, cell, value, detail, lead["state"]))
-    return items
+    for comp in clusters:
+        kept = [c for c in comp if c in keep] or [comp[0]]
+        share = {k: [0.0, 0, 0.0, 0.0, 0] for k in kept}  # MW, turbines, sum(mw*x), sum(mw*y), hexes
+        for h in comp:
+            k = min(kept, key=lambda kk: S.dist2(P.center(kk), P.center(h)))
+            mw, n, sx, sy = per_cell[h]
+            s = share[k]
+            s[0] += mw
+            s[1] += n
+            s[2] += sx
+            s[3] += sy
+            s[4] += 1
+        for c, (mw, n, sx, sy, nh) in share.items():
+            x, y = P.center(c)
+            county = P.county[c]
+            where = names.get(P.counties[county]) if county >= 0 else None
+            spread = f" across {nh} neighbouring hexes" if nh > 1 else ""
+            items.append(_item("wind_onshore", f"Wind turbines, {where}" if where else "Wind turbines", x, y, c, round(mw, 1),
+                               f"{_n(n, 'turbine')}, {mw:.1f} MW rated power{spread} (RIVM, edition {src['edition']})", turbines=n, hexes=nh))
+    total = {"hexes_with_turbines": len(per_cell), "turbines_mapped": sum(v[1] for v in per_cell.values()),
+             "mw_mapped": round(sum(v[0] for v in per_cell.values()), 1), "turbines_in_source": len(src["turbines"]), "edition": src["edition"]}
+    return items, total
 
 
-def _play_rank(p) -> tuple[int, str] | None:
-    for k, ((basin, name), kind) in enumerate(PLAYS):
-        if p["basin"] == basin and (name is None or p["name"] == name):
-            return k, kind
-    return None
+def windmills(P: S.Placer) -> tuple[list[dict], dict]:
+    per_cell = defaultdict(list)
+    for m in load_interim("rce_molens")["mills"]:
+        if m["category"] != "windmolen" or m["state"] != "bestaand":
+            continue
+        x, y = P.km_rd(m["x"], m["y"])
+        c = P.site(x, y, land=True)
+        if c >= 0:
+            per_cell[c].append((m, x, y))
+    items = []
+    for c in sorted(per_cell):
+        group = per_cell[c]
+        if len(group) < MILL_MIN:
+            continue
+        places = defaultdict(int)
+        for m, _, _ in group:
+            places[m["place"] or "?"] += 1
+        lead = max(places.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        named = [m["name"] for m, _, _ in sorted(group, key=lambda g: (g[0]["built"] or "9999", g[0]["name"] or ""))[:3] if m["name"]]
+        x = sum(g[1] for g in group) / len(group)
+        y = sum(g[2] for g in group) / len(group)
+        items.append(_item("windmill", f"Windmills of {lead}", x, y, c, len(group),
+                           f"{_n(len(group), 'windmill')} (RCE Landschapsatlas); incl. {', '.join(named)}"))
+    total = {"mills_existing": sum(len(v) for v in per_cell.values()), "hexes_with_mills": len(per_cell)}
+    return items, total
 
 
-def _on_lattice(grid: HexGrid, cell: int) -> bool:
-    """Regular 1-in-LATTICE² pattern: axial q and r both multiples of LATTICE (no two lattice hexes touch)."""
-    col, row = grid.col_row(cell)
-    q = col - (row - (row & 1)) // 2  # odd-r offset → axial
-    return q % LATTICE == 0 and row % LATTICE == 0
-
-
-def shale_plays(place: Placer) -> list[dict]:
-    grid, proj = place.grid, place.proj
-    plays = []
-    for p in load_interim("eia_shale_plays")["plays"]:
-        if ranked := _play_rank(p):
-            shape = Shape([[proj(lon, lat) for lon, lat in ring] for ring in p["rings"]])
-            plays.append((ranked[0], ranked[1], p, shape))
-    plays.sort(key=lambda t: t[0])
-
-    in_cell = defaultdict(list)  # US land cell → indices into plays whose outline holds its centre
-    for k, (_, _, _, shape) in enumerate(plays):
-        x0, y0, x1, y1 = shape.bbox
-        for row in range(max(0, int(y0 / (1.5 * grid.radius))), min(grid.rows, int(y1 / (1.5 * grid.radius)) + 2)):
+def gas_fields(P: S.Placer) -> tuple[list[dict], dict]:
+    grid = P.grid
+    fields = []
+    for f in load_interim("tno_gasvelden")["fields"]:
+        if not f["quantities"].get("naturalGas") or not f["polygons"]:
+            continue
+        polys = [[[P.km(lo, la) for lo, la in ring] for ring in poly] for poly in f["polygons"]]
+        area = sum(_polygon_area(poly) for poly in polys)
+        if area < GAS_MIN_KM2:
+            continue
+        fields.append((area, f, polys))
+    fields.sort(key=lambda t: (-t[0], t[1]["name"] or ""))
+    in_cell = defaultdict(list)
+    for k, (_, _, polys) in enumerate(fields):
+        xs = [p[0] for poly in polys for p in poly[0]]
+        ys = [p[1] for poly in polys for p in poly[0]]
+        for row in range(max(0, int(min(ys) / (1.5 * grid.radius)) - 1), min(grid.rows, int(max(ys) / (1.5 * grid.radius)) + 2)):
             for col in range(grid.cols):
                 cx, cy = grid.center(col, row)
-                if x0 <= cx <= x1 and shape.contains(cx, cy) and place.owner[grid.index(col, row)] >= 0:
+                if min(xs) <= cx <= max(xs) and any(S.point_in_rings(cx, cy, poly) for poly in polys):
                     in_cell[grid.index(col, row)].append(k)
-
-    cells_of = defaultdict(list)  # play index → cells it names
+    cells_of = defaultdict(list)
     for cell, ks in in_cell.items():
-        cells_of[ks[0]].append(cell)
-    keep = {c for c in in_cell if _on_lattice(grid, c)}
-    for k, cells in sorted(cells_of.items()):
-        if keep.intersection(cells):
-            continue
-        # A small play still gets one icon: its most central hex that touches no other icon. If every hex
-        # touches one, it is left to the tooltips that already name it ("also over the ... play"), and only
-        # a play named nowhere breaks the spacing rule.
-        free = [c for c in cells if not keep.intersection(grid.neighbours(c))]
-        if not free and any(k in in_cell[c] for c in keep):
-            continue
-        pts = [grid.center(*grid.col_row(c)) for c in cells]
-        mid = (sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts))
-        keep.add(min(free or cells, key=lambda c: _dist2(grid.center(*grid.col_row(c)), mid)))
-
-    print(f"    shale plays: {len(in_cell)} US hexes inside a major play, {len(keep)} carry an icon")
+        cells_of[ks[0]].append(cell)  # the largest field names the hex
+    cells_of = {k: sorted(cells_of[k]) for k in sorted(cells_of)}
+    keep = S.thin_cells(grid, cells_of, GAS_LATTICE)
     items = []
     for cell in sorted(keep):
-        ks = in_cell[cell]
-        _, kind, p, _ = plays[ks[0]]
-        basin = BASIN_LABEL.get(p["basin"], p["basin"] + ("" if "Basin" in p["basin"] else " Basin"))
-        also = list(dict.fromkeys(plays[k][2]["name"] for k in ks[1:] if plays[k][2]["name"] != p["name"]))
-        x, y = grid.center(*grid.col_row(cell))
-        items.append(_item(kind, f"{p['name']} play", x, y, cell,
-                           round(p["area_km2"]) if p["area_km2"] else None,
-                           f"{basin}; {p['lithology'].lower()}, {p['age']}"
-                           + (f"; also over the {', '.join(also)} play{'s' if len(also) > 1 else ''}" if also else "")))
-    return items
+        area, f, _ = fields[in_cell[cell][0]]
+        x, y = P.center(cell)
+        q = f["quantities"].get("naturalGas", {})
+        res = ", ".join(f"{k.split('.')[-1]} {v[0] / 1e9:.1f} bcm ({v[1]})" for k, v in sorted(q.items()) if v[0])
+        closed = f["id"] == GRONINGEN
+        detail = (f"{f['operator'] or 'operator not listed'}; discovered {f['discovered'] or 'date not listed'}"
+                  + (f"; reserves as last determined: {res}" if res else "") + (f". {GRONINGEN_CLOSED}" if closed else ""))
+        items.append(_item("gas_field", f["name"], x, y, cell, round(area), detail, status="closed" if closed else None,
+                           field_id=f["id"], operator=f["operator"]))
+    covered = len({c for c in in_cell})
+    return items, {"fields_over_threshold": len(fields), "hexes_in_fields": covered, "icons": len(items)}
 
 
-def _settle(items: list[dict], grid: HexGrid) -> int:
-    """Round x/y, and move any point whose rounded position is not in its cell (offshore or snapped sites,
-    a cluster's mean point) to that cell's centre, so x/y and cell always agree. Returns how many moved."""
-    moved = 0
-    for it in items:
-        x, y = round(it["x"], 1), round(it["y"], 1)
-        if grid.cell_at(x, y) != it["cell"]:
-            x, y = (round(v, 1) for v in grid.center(*grid.col_row(it["cell"])))
-            moved += 1
-        it["x"], it["y"] = x, y
-    return moved
+def salt(P: S.Placer) -> tuple[list[dict], dict]:
+    by = defaultdict(list)
+    for w in load_interim("tno_zout")["wells"]:
+        if w["field"]:
+            by[w["field"]].append(w)
+    items = []
+    for name, wells in sorted(by.items()):
+        active = [w for w in wells if w["status"] == "operating"]
+        if not active:
+            continue
+        pts = [P.km(w["lon"], w["lat"]) for w in active]
+        x, y = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        cell = P.site(x, y, land=True)
+        if cell < 0:
+            continue
+        kg = [w["cumulative_kg"] for w in wells if w["cumulative_kg"]]
+        value = round(sum(kg) / 1e6) if kg else None  # kt
+        items.append(_item("salt", name.replace(" Zout", "") + " salt" if name.endswith(" Zout") else name, x, y, cell, value,
+                           f"{_n(len(active), 'operating well')} of {len(wells)} in the field; "
+                           + (f"{value:,} kt produced to date by all its wells" if value is not None else "no production figure published"),
+                           wells=len(wells), wells_operating=len(active)))
+    return items, {"fields_with_wells": len(by), "fields_operating": len(items)}
 
 
-NOT_ADDITIVE = {"oil", "gas"}  # each item carries its whole play's area: a sum would count a play many times
-SUMMARY_NOTE = ("Totals of the mapped sites only: each type has a size threshold (see its description), so these are "
-                "not a state's or the nation's full capacity or output. Oil and gas values are play areas, not summed.")
-
-
-def locate(items: list[dict], world: dict) -> None:
-    """Set each item's `state` and `cbsa` (cities.json id of the CBSA whose member counties hold the county at
-    the cell's centre, or None). `state` is the state the source files the site under when that is a mapped
-    state (Vogtle sits on the Savannah River, in a hex South Carolina owns, but is in Georgia), else the
-    abbr of the cell's owner."""
-    bounds = load_interim("census_boundaries")["states"]
-    abbr_of = {s["fips"]: s["abbr"] for s in bounds}
-    abbrs = [abbr_of.get(f) for f in world["states"]]
-    known = {a for a in abbrs if a}
-    by_name = {s["name"]: s["abbr"] for s in bounds} | {a: a for a in known}
-    city_ids = {c["id"] for c in json.loads((WEB_DATA / "cities.json").read_text())}
-    cbsa_of = {g: code for code, geoids in load_interim("cbsa_delineation")["counties"].items()
-               if code in city_ids for g in geoids}
-    owner, county, geoids = world["owner"], world["county"], world["counties"]
-    for it in items:
-        c = it["cell"]
-        filed = by_name.get(it.pop("_state", None) or "")
-        it["state"] = filed if filed in known else (abbrs[owner[c]] if owner[c] >= 0 else None)
-        it["cbsa"] = cbsa_of.get(geoids[county[c]]) if county[c] >= 0 else None
+# ----------------------------------------------------------------------------- summary and build
 
 
 def summarize(items: list[dict], types: list[dict]) -> dict:
-    """National and per-state {type: {count, value, unit}} over the mapped items."""
     def blank(t):
         return {"count": 0, "value": None if t["id"] in NOT_ADDITIVE else 0, "unit": t["unit"]}
 
     by_id = {t["id"]: t for t in types}
     national = {t["id"]: blank(t) for t in types}
-    states: dict[str, dict] = {}
+    provinces: dict[str, dict] = {}
     for it in items:
         t = by_id[it["type"]]
         rows = [national[t["id"]]]
-        if it["state"]:
-            rows.append(states.setdefault(it["state"], {}).setdefault(t["id"], blank(t)))
+        if it["province"]:
+            rows.append(provinces.setdefault(it["province"], {}).setdefault(t["id"], blank(t)))
         for row in rows:
             row["count"] += 1
             if row["value"] is not None and it["value"] is not None:
                 row["value"] += it["value"]
-    for row in [*national.values(), *(r for st in states.values() for r in st.values())]:
+    for row in [*national.values(), *(r for p in provinces.values() for r in p.values())]:
         if row["value"] is not None:
-            row["value"] = round(row["value"])
-    return {"note": SUMMARY_NOTE, "national": national, "states": dict(sorted(states.items()))}
+            row["value"] = round(row["value"], 1)
+            if float(row["value"]).is_integer():
+                row["value"] = int(row["value"])
+    return {"note": SUMMARY_NOTE, "national": national, "provinces": dict(sorted(provinces.items()))}
 
 
 def build() -> None:
     world = load_interim("_world")
-    place = Placer(world)
-    items = power_plants(place)
-    mines, missing = coal_mines(place)
-    items += mines + metal_mines(place) + shale_plays(place)
-    items.sort(key=lambda it: (RANK[it["type"]], -(it["value"] or 0)))
-    moved = _settle(items, place.grid)
-
-    locate(items, world)
+    P = S.Placer(world)
+    as_of = (read_manifest("wikidata_centrales").get("power_stations_nl.json", {}).get("retrieved") or "")[:10] or "9999-12-31"
+    plants, plant_notes = power_plants(P, as_of)
+    off = offshore_wind(P)
+    on, on_stats = onshore_wind(P)
+    mills, mill_stats = windmills(P)
+    gas, gas_stats = gas_fields(P)
+    sal, salt_stats = salt(P)
+    items = plants + gas + sal + off + on + mills
+    items.sort(key=lambda it: (RANK[it["type"]], -(it["value"] or 0), it["name"]))
+    moved = P.settle(items)
+    P.locate(items, S.city_ids())
+    for it in items:
+        if it["type"] == "wind_offshore":
+            it["province"] = it["gemeente"] = it["city"] = None  # at sea
     present = {it["type"] for it in items}
     types = [t for t in TYPES if t["id"] in present]
-    write_web("resources.json", {"types": types, "items": items, "summary": summarize(items, types)})
+    doc = {
+        "version": 3,
+        "vintage": {"power_plants": f"Wikidata, retrieved {as_of}", "gas_fields": "TNO INSPIRE oil and gas fields (reserves 2012-2016)",
+                    "salt": "TNO INSPIRE salt wells, cumulative production", "offshore_wind": "Rijkswaterstaat permitted wind farms",
+                    "onshore_wind": f"RIVM Windturbines, edition {on_stats['edition']}", "windmills": "RCE Landschapsatlas Molens"},
+        "sources": ["wikidata_centrales", "tno_gasvelden", "tno_zout", "rws_windparken", "rivm_windturbines", "rce_molens"],
+        "types": types, "items": items, "summary": summarize(items, types),
+        "notes": {"power_plants": plant_notes, "onshore_wind": on_stats, "windmills": mill_stats, "gas_fields": gas_stats, "salt": salt_stats},
+    }
+    write_web("resources.json", doc)
     counts = defaultdict(int)
     for it in items:
         counts[it["type"]] += 1
     print("    " + ", ".join(f"{t['id']} {counts[t['id']]}" for t in TYPES))
-    energy = sum(n for t, n in counts.items() if TYPES[RANK[t]]["source"] == ENERGY_SRC)
-    print(f"    {len(items)} items ({energy} power plants); {moved} sat off their land hex and were moved to its centre")
-    if missing:
-        print(f"    ! {len(missing)} large coal mines without MSHA coordinates: {missing[:5]}")
+    print(f"    {len(items)} items; {moved} moved to their cell's centre; onshore {on_stats['hexes_with_turbines']} hexes with turbines, "
+          f"mills {mill_stats['mills_existing']} in {mill_stats['hexes_with_mills']} hexes; gas {gas_stats}")
+
+
+# ----------------------------------------------------------------------------- check
+
+
+ITEM_KEYS = {"type", "name", "x", "y", "cell", "value", "detail", "province", "gemeente", "city"}
+
+
+def validate(res: dict, world: dict | None, cities: list | None) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+
+    def add(level, msg):
+        out.append((level, msg))
+
+    types = res.get("types") or []
+    items = res.get("items") or []
+    if not types and not items:
+        return [("NOTE", "resources.json is a placeholder (no types): not built yet")]
+    ids = [t.get("id") for t in types]
+    need = {"id", "name", "category", "emoji", "icon", "color", "unit", "threshold", "description", "source"}
+    bad = [t.get("id") for t in types if not need <= set(t)]
+    add("FAIL" if bad else "PASS", f"resources.json: {len(types)} types with the contract's keys" if not bad else f"types missing keys: {bad}")
+    if len(set(ids)) != len(ids):
+        add("FAIL", "resources.json: duplicate type ids")
+    n_cells = world["grid"]["cols"] * world["grid"]["rows"] if world else None
+    problems = []
+    for i, it in enumerate(items):
+        if not ITEM_KEYS <= set(it) or it["type"] not in ids:
+            problems.append(f"item {i}: keys or type")
+            continue
+        c = it["cell"]
+        if c is None:
+            if not it.get("offmap"):
+                problems.append(f"{it['name']}: no cell and not offmap")
+        elif not isinstance(c, int) or c < 0 or (n_cells and c >= n_cells):
+            problems.append(f"{it['name']}: cell {c} out of range")
+        elif world:
+            from ..core.hexgrid import HexGrid
+
+            g = HexGrid(**world["grid"])
+            if g.cell_at(it["x"], it["y"]) != c:
+                problems.append(f"{it['name']}: x/y not inside cell {c}")
+        if it["type"] != "wind_offshore" and it["cell"] is not None and world and it["province"] is None:
+            if world["owner"][it["cell"]] >= 0:
+                problems.append(f"{it['name']}: land hex without a province")
+        if it["city"] and cities is not None and it["city"] not in {c_["id"] for c_ in cities}:
+            problems.append(f"{it['name']}: unknown city {it['city']}")
+    add("FAIL" if problems else "PASS", "every item has its keys and a valid cell (offshore Gemini is offmap)" if not problems else "; ".join(problems[:6]))
+    mil = [it["name"] for it in items if FORBIDDEN.search(" ".join(str(it.get(k) or "") for k in ("name", "detail", "type", "operator", "owner")))]
+    mil += [t["id"] for t in types if FORBIDDEN.search(f"{t['name']} {t['description']}")]
+    add("FAIL" if mil else "PASS", "no military items" if not mil else f"military words in: {mil[:5]}")
+    counts = {t["id"]: sum(1 for it in items if it["type"] == t["id"]) for t in types}
+    add("NOTE", "resources.json counts: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    gem = [it for it in items if it["type"] == "wind_offshore" and it.get("offmap")]
+    add("PASS" if all(it["name"] == "Gemini" for it in gem) else "FAIL", f"offmap offshore parks: {[it['name'] for it in gem]}")
+    gro = [it for it in items if it["type"] == "gas_field" and it.get("field_id") == GRONINGEN]
+    add("PASS" if gro and all(it["status"] == "closed" for it in gro) else "WARN", f"Groningen gas field icons: {len(gro)}, all closed")
+    on = [it for it in items if it["type"] == "wind_onshore"]
+    if on and not 20 <= len(on) <= 40:
+        add("WARN", f"onshore wind hexes: {len(on)} (target 20-40)")
+    mills = [it for it in items if it["type"] == "windmill"]
+    if mills and not 25 <= len(mills) <= 50:
+        add("WARN", f"windmill hexes: {len(mills)} (target 25-50)")
+    no_value = [it["name"] for it in items if it["value"] is None]
+    if no_value:
+        add("NOTE", f"items without a value (null, never 0): {no_value[:5]}")
+    return out
+
+
+def check(web_dir: Path) -> list[tuple[str, str]]:
+    web = Path(web_dir)
+    path = web / "resources.json"
+    if not path.exists():
+        return [("NOTE", "resources.json is missing")]
+    try:
+        res = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        return [("FAIL", f"resources.json is not valid JSON: {exc}")]
+    world = json.loads((web / "world.json").read_text(encoding="utf-8")) if (web / "world.json").exists() else None
+    cities = json.loads((web / "cities.json").read_text(encoding="utf-8")) if (web / "cities.json").exists() else None
+    return validate(res, world, cities)

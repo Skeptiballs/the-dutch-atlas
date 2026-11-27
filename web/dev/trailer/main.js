@@ -1,28 +1,34 @@
 // Trailer renderer: draws every frame offline (not in real time) with the app's renderer, encodes H.264 with
 // WebCodecs and writes an MP4 with mp4.js. No installs, no server-side work.
 //
+// The video is silent by default (no audio track): the sound is made separately (docs/launch/cue-sheet.md). The
+// "temp score" checkbox mixes in the synthesised score of score.js as AAC instead, for timing checks.
+//
+// Saving: with the dev receiver running (`python web/dev/trailer/receive.py`, writes into docs/launch/), the page
+// can POST its files there; otherwise "Download MP4" saves the video through the browser.
+//
 // Console / automation API (window.__trailer):
 //   preview(i)              draw frame i into the preview canvas
-//   render({save, sound})   render + encode the whole trailer; save=true also POSTs trailer.mp4, the review stills and
-//                           (with sound) trailer_audio.wav to a local receiver (RECEIVER below), when one is running.
-//                           sound defaults to the "Sound" checkbox (on): the score from score.js, encoded as AAC
-//   audio({save})           render only the score (no video): returns its stats; save=true POSTs trailer_audio.wav
+//   render({save, sound})   render + encode the whole trailer; save=true also POSTs <slug>-trailer.mp4 to the receiver.
+//                           sound defaults to the "temp score" checkbox (off)
+//   keyframes(times, save)  render the frames at these seconds; save=true POSTs them as frame-01.png, frame-02.png …
+//   cueSheet(save)          the cue sheet {json, md} from the storyboard; save=true POSTs cue-sheet.json and cue-sheet.md
 //   progress, state         progress text and {phase, frame, frames, error, bytes, ms}
 //   blob                    the last MP4 (Download MP4 saves it)
 import { loadStage } from "./stage.js";
 import { buildStoryboard, activeShots, CONFIG, W, H } from "./storyboard.js";
 import { muxMp4, parseBoxes, findBox, tracksOf } from "./mp4.js";
 import { runMp4SelfTest } from "./mp4.test.js";
-import { smooth, easeOut } from "./overlays.js";
-import { buildScore, toWav, SR } from "./score.js";
+import { cueSheet } from "./cuesheet.js";
 
-// Optional local receiver that writes POSTed files into the project's out/ folder (dev only).
+// Local receiver that writes POSTed files into docs/launch/ (dev only, see receive.py).
 const RECEIVER = "http://127.0.0.1:8799/";
-const BITRATE = 5.6e6; // target (variable bitrate); ~6 Mbps keeps 30 s under ~25 MB for easy tweeting
+const BITRATE = 8e6; // target (variable bitrate); fine engraving needs more than a painted map
 const KEY_EVERY = 60; // frames (2 s)
-const STILL_EVERY = 45; // frames (1.5 s) between review stills
 const AUDIO_BITRATE = 192000;
 const AAC_FRAME = 1024; // samples per AAC-LC frame
+const SLUG = CONFIG.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trailer";
+const MP4_NAME = `${SLUG}-trailer.mp4`;
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -32,6 +38,13 @@ const say = (msg, err = false) => {
   statusEl.classList.toggle("err", err);
   T.progress = msg;
 };
+
+// The atlas faces (Google Fonts in trailer.html): canvas text needs them loaded before the first frame.
+const FONTS = ["150px 'IM Fell English SC'", "italic 50px 'IM Fell English'", "500 36px 'EB Garamond'", "400 36px 'EB Garamond'", "italic 30px 'EB Garamond'"];
+try {
+  await Promise.race([Promise.all(FONTS.map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 6000))]);
+} catch { /* render with the fallbacks */ }
+const fontsOk = FONTS.every((f) => document.fonts.check(f));
 
 let stage, sb;
 try {
@@ -58,8 +71,8 @@ function setSS(ss) {
   hi = mk(W * SS, H * SS);
 }
 
-function drawView(ctx, view, alpha) {
-  const cam = stage.render(hi, { ...view, dpr: stage.dpr * SS });
+function drawView(ctx, view, alpha, t) {
+  const cam = stage.render(hi, { ...view, dpr: stage.dpr * SS }, t);
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.imageSmoothingEnabled = true;
@@ -69,15 +82,15 @@ function drawView(ctx, view, alpha) {
   return cam;
 }
 
-function composeShot(shot, sec, buf) {
+function composeShot(shot, sec, buf, t) {
   const ctx = buf.getContext("2d");
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
-  ctx.fillStyle = "#000";
+  ctx.fillStyle = "#efe3c3";
   ctx.fillRect(0, 0, W, H);
   let cam = null;
   for (const l of shot.render(sec)) {
-    const c = drawView(ctx, l.view, l.alpha ?? 1);
+    const c = drawView(ctx, l.view, l.alpha ?? 1, t);
     cam ??= c;
   }
   const kx = W / cam.w, ky = H / cam.h;
@@ -91,60 +104,16 @@ function renderFrame(i) {
   const t = i / sb.fps;
   fctx.setTransform(1, 0, 0, 1, 0, 0);
   fctx.globalAlpha = 1;
-  fctx.fillStyle = "#000";
+  fctx.fillStyle = "#efe3c3";
   fctx.fillRect(0, 0, W, H);
-  const act = activeShots(sb, t);
-  const top = act[act.length - 1];
-  const trans = act.length > 1 && top.alpha < 1 ? top.shot.trans : null;
-  if (trans === "dip") {
-    // dip to dark: the old shot darkens over the first half, the new one rises out of it over the second
-    const old = act[act.length - 2];
-    const first = top.alpha < 0.5;
-    const a = first ? old : top;
-    composeShot(a.shot, a.sec, bufs[0]);
-    fctx.drawImage(bufs[0], 0, 0);
-    const dark = first ? smooth(top.alpha * 2) : 1 - smooth((top.alpha - 0.5) * 2); // symmetric: as long out as in
-    fctx.fillStyle = `rgba(4,7,12,${0.92 * dark})`;
-    fctx.fillRect(0, 0, W, H);
-  } else if (trans === "punch") {
-    // zoom-through cut: the old shot rushes towards the viewer (zoom blur + a little light), hard cut, and the new
-    // one settles from 110% with the blur and light falling away. No double exposure.
-    const old = act[act.length - 2];
-    const u = top.alpha, M = 0.4;
-    const e = u < M ? (u / M) ** 2 : 1 - easeOut((u - M) / (1 - M));
-    const a = u < M ? old : top;
-    composeShot(a.shot, a.sec, bufs[0]);
-    zoomBlur(fctx, bufs[0], 1 + (u < M ? 0.16 : 0.1) * e, e);
-    fctx.fillStyle = `rgba(255,244,222,${0.18 * e})`;
-    fctx.fillRect(0, 0, W, H);
-  } else {
-    act.forEach((a, k) => {
-      composeShot(a.shot, a.sec, bufs[k]);
-      fctx.globalAlpha = a.alpha;
-      fctx.drawImage(bufs[k], 0, 0);
-    });
-  }
+  // crossfades: each visible shot composed whole (map and overlays), drawn over the one before at its alpha
+  activeShots(sb, t).forEach((a, k) => {
+    composeShot(a.shot, a.sec, bufs[k], t);
+    fctx.globalAlpha = a.alpha;
+    fctx.drawImage(bufs[k], 0, 0);
+  });
   fctx.globalAlpha = 1;
-  // the opening rises from half-dark (frame 0 already shows the map and the title coming in)
-  const fadeIn = 0.5 * (1 - smooth(t / 0.7));
-  if (fadeIn > 0) {
-    fctx.fillStyle = `rgba(0,0,0,${fadeIn})`;
-    fctx.fillRect(0, 0, W, H);
-  }
   return frameCv;
-}
-
-/** Draw src scaled by s about the centre, with a radial zoom blur of strength b (0..1). */
-function zoomBlur(ctx, src, s, b) {
-  const draw = (k, a) => {
-    ctx.globalAlpha = a;
-    ctx.drawImage(src, (W - W * k) / 2, (H - H * k) / 2, W * k, H * k);
-  };
-  ctx.save();
-  ctx.imageSmoothingQuality = "high";
-  draw(s, 1);
-  for (let i = 1; i <= 4 && b > 0.02; i++) draw(s * (1 + 0.022 * i * b), 0.3 * b);
-  ctx.restore();
 }
 
 function showPreview() {
@@ -158,29 +127,32 @@ T.preview = (i) => {
 };
 
 async function post(name, blob) {
-  const r = await fetch(RECEIVER + name, { method: "POST", body: blob });
+  const r = await fetch(RECEIVER + encodeURIComponent(name), { method: "POST", body: blob });
   if (!r.ok) throw new Error(`receiver: ${name}: HTTP ${r.status}`);
+  return (await r.json().catch(() => ({}))).path || name;
 }
-const jpeg = (cv, q = 0.9) => new Promise((res) => cv.toBlob(res, "image/jpeg", q));
+const png = (cv) => new Promise((res) => cv.toBlob(res, "image/png"));
 
-/** Save a still of frame i to the receiver (for reviewing the look without encoding). */
-T.snap = async (i, name = `prev_${String(i).padStart(3, "0")}.jpg`) => {
-  T.preview(i);
-  await post(name, await jpeg(frameCv));
-  return name;
+/** Render the frames at times (s) into PNGs; save=true POSTs them as frame-01.png … Returns the frame numbers. */
+T.keyframes = async (times, save = false) => {
+  const out = [];
+  for (let k = 0; k < times.length; k++) {
+    const i = Math.min(sb.frames - 1, Math.round(times[k] * sb.fps));
+    T.preview(i);
+    if (save) await post(`frame-${String(k + 1).padStart(2, "0")}.png`, await png(frameCv));
+    out.push(i);
+  }
+  return out;
 };
 
-// Frames saved as review stills: every 1.5 s plus the first and last frame of each shot.
-function stillFrames() {
-  const set = new Set();
-  for (let i = 0; i < sb.frames; i += STILL_EVERY) set.add(i);
-  for (const s of sb.shots) {
-    set.add(Math.min(sb.frames - 1, Math.round(s.t0 * sb.fps)));
-    set.add(Math.min(sb.frames - 1, Math.round(s.t1 * sb.fps) - 1));
+T.cueSheet = async (save = false) => {
+  const cs = cueSheet(sb);
+  if (save) {
+    await post("cue-sheet.json", new Blob([cs.json], { type: "application/json" }));
+    await post("cue-sheet.md", new Blob([cs.md], { type: "text/markdown" }));
   }
-  set.add(sb.frames - 1);
-  return set;
-}
+  return cs;
+};
 
 async function pickConfig() {
   const base = { width: W, height: H, bitrate: BITRATE, framerate: sb.fps, avc: { format: "avc" }, latencyMode: "quality", bitrateMode: "variable" };
@@ -196,14 +168,13 @@ async function pickConfig() {
   throw new Error("no supported H.264 encoder configuration");
 }
 
-// --- audio -------------------------------------------------------------------------------------------------------
+// --- temp score (off by default) -----------------------------------------------------------------------------------
 
-const aacConfig = () => ({ codec: "mp4a.40.2", sampleRate: SR, numberOfChannels: 2, bitrate: AUDIO_BITRATE, bitrateMode: "constant" });
+const aacConfig = (SR) => ({ codec: "mp4a.40.2", sampleRate: SR, numberOfChannels: 2, bitrate: AUDIO_BITRATE, bitrateMode: "constant" });
 const bytesOf = (d) => (d instanceof ArrayBuffer ? new Uint8Array(d.slice(0)) : new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength)));
 
-/** Encode planar float channels as AAC-LC: {asc, chunks: [Uint8Array], frames}. Input timestamps are exact sample
- *  times; the encoder's output frames are 1024 samples each, starting with its priming. */
-async function encodeAac(chs) {
+/** Encode planar float channels as AAC-LC: {asc, chunks: [Uint8Array]}. */
+async function encodeAac(chs, SR) {
   const out = [];
   let asc = null, err = null;
   const enc = new AudioEncoder({
@@ -215,7 +186,7 @@ async function encodeAac(chs) {
     },
     error(e) { err = e; },
   });
-  enc.configure(aacConfig());
+  enc.configure(aacConfig(SR));
   const n = chs[0].length;
   for (let p = 0; p < n; p += AAC_FRAME) {
     const k = Math.min(AAC_FRAME, n - p);
@@ -231,12 +202,11 @@ async function encodeAac(chs) {
   enc.close();
   if (err) throw err;
   if (!asc) throw new Error("AAC encoder gave no AudioSpecificConfig");
-  for (let i = 1; i < out.length; i++) if (out[i].ts < out[i - 1].ts) throw new Error("AAC encoder output out of order");
   return { asc, chunks: out.map((o) => o.d) };
 }
 
 /** Decode AAC frames back to the left channel's samples (for measuring the encoder's delay). */
-async function decodeAac(asc, chunks) {
+async function decodeAac(asc, chunks, SR) {
   const parts = [];
   let err = null;
   const dec = new AudioDecoder({
@@ -254,16 +224,15 @@ async function decodeAac(asc, chunks) {
   return all;
 }
 
-/** The encoder's priming (samples of delay before the input's first sample), measured with an impulse: encode a
- *  click at a known sample, decode, and see where it lands. (Chromium's AAC encoder on macOS: 2112.) */
+/** The encoder's priming (samples of delay before the input's first sample), measured with an impulse. */
 let primingCache = null;
-async function aacPriming() {
+async function aacPriming(SR) {
   if (primingCache != null) return primingCache;
   const n = 12000, at = 3000;
   const L = new Float32Array(n), R = new Float32Array(n);
   L[at] = R[at] = 0.8;
-  const { asc, chunks } = await encodeAac([L, R]);
-  const y = await decodeAac(asc, chunks);
+  const { asc, chunks } = await encodeAac([L, R], SR);
+  const y = await decodeAac(asc, chunks, SR);
   let mi = 0;
   for (let i = 0; i < y.length; i++) if (Math.abs(y[i]) > Math.abs(y[mi])) mi = i;
   const p = mi - at;
@@ -271,29 +240,26 @@ async function aacPriming() {
   return (primingCache = p);
 }
 
-/** The score as an MP4 audio track: {track (for muxMp4), stats, wav}. */
+/** score.js was written against usaciv's eight shots; it reads them by id. The temp score maps this storyboard's
+ *  eight shots onto those ids in order, so its chord changes and hits land on these cuts. */
+const SCORE_IDS = ["title", "rockies", "cities", "lenses", "improvements", "city", "trade", "end"];
+const scoreView = (sb) => ({ ...sb, shots: sb.shots.map((s, i) => ({ ...s, id: SCORE_IDS[i] ?? s.id })) });
+
+/** The temp score as an MP4 audio track: {track (for muxMp4), stats}. */
 async function makeAudio() {
-  say("Composing the score…");
-  const { buffer, stats } = await buildScore(sb);
-  if (!stats.masterOk) throw new Error(`score: mastering missed its targets (${stats.lufs} LUFS, true peak ${stats.truePeakDb} dBTP)`);
+  say("Composing the temp score…");
+  const { buildScore, SR } = await import("./score.js");
+  const { buffer, stats } = await buildScore(scoreView(sb));
   say("Encoding the audio (AAC)…");
-  const skip = await aacPriming();
+  const skip = await aacPriming(SR);
   const chs = [buffer.getChannelData(0), buffer.getChannelData(1)];
-  const { asc, chunks } = await encodeAac(chs);
+  const { asc, chunks } = await encodeAac(chs, SR);
   if (chunks.length * AAC_FRAME < skip + buffer.length) throw new Error(`AAC: ${chunks.length} frames do not cover ${buffer.length} samples + ${skip} priming`);
   const track = { sampleRate: SR, channels: 2, asc, skip, duration: buffer.length, samples: chunks.map((data) => ({ data, duration: AAC_FRAME })) };
-  return { track, buffer, stats: { ...stats, aacFrames: chunks.length, priming: skip, asc: [...asc].map((v) => v.toString(16).padStart(2, "0")).join("") } };
+  return { track, stats: { ...stats, aacFrames: chunks.length, priming: skip } };
 }
 
-T.audio = async ({ save = false } = {}) => {
-  const { buffer, stats } = await buildScore(sb);
-  if (save) await post("trailer_audio.wav", toWav(buffer));
-  T.audioBuffer = buffer;
-  say(`Score: ${stats.lufs} LUFS, true peak ${stats.truePeakDb} dBTP${stats.masterOk ? "" : " · MASTERING MISSED ITS TARGETS"}${save ? " · saved trailer_audio.wav" : ""}`, !stats.masterOk);
-  return stats;
-};
-
-T.render = async ({ save = false, sound = $("opt-sound").checked } = {}) => {
+T.render = async ({ save = false, sound = $("opt-score").checked } = {}) => {
   if (T.state.phase === "rendering") throw new Error("already rendering");
   const t0 = performance.now();
   T.state = { phase: "rendering", frame: 0, frames: sb.frames, ss: SS, sound };
@@ -308,8 +274,7 @@ T.render = async ({ save = false, sound = $("opt-sound").checked } = {}) => {
       output(chunk, meta) {
         const dc = meta?.decoderConfig;
         if (dc?.description && !description) {
-          const d = dc.description;
-          description = d instanceof ArrayBuffer ? new Uint8Array(d.slice(0)) : new Uint8Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength));
+          description = bytesOf(dc.description);
           colorSpace = dc.colorSpace || null;
         }
         const data = new Uint8Array(chunk.byteLength);
@@ -319,8 +284,6 @@ T.render = async ({ save = false, sound = $("opt-sound").checked } = {}) => {
       error(e) { encErr = e; },
     });
     encoder.configure(config);
-    const stills = save ? stillFrames() : new Set();
-    const uploads = [];
     const frameUs = 1e6 / sb.fps;
     for (let i = 0; i < sb.frames; i++) {
       if (encErr) throw encErr;
@@ -328,7 +291,6 @@ T.render = async ({ save = false, sound = $("opt-sound").checked } = {}) => {
       const vf = new VideoFrame(frameCv, { timestamp: Math.round(i * frameUs), duration: Math.round(frameUs) });
       encoder.encode(vf, { keyFrame: i % KEY_EVERY === 0 });
       vf.close();
-      if (stills.has(i)) uploads.push(jpeg(frameCv).then((b) => post(`frame_${String(i).padStart(3, "0")}.jpg`, b)));
       T.state.frame = i + 1;
       if (i % 10 === 0) {
         showPreview();
@@ -355,32 +317,29 @@ T.render = async ({ save = false, sound = $("opt-sound").checked } = {}) => {
       samples: samples.map((s) => ({ data: s.data, key: s.key, duration: 1000 })),
       audio: audio?.track,
     };
-    T.lastMux = muxIn; // kept for checks in the console (re-muxing costs no re-render)
     const bytes = muxMp4(muxIn);
-    // read it back
+    // read it back: ftyp, moov, mdat; one video track with every frame (and the audio track only with the temp score)
     const top = parseBoxes(bytes);
     const trs = tracksOf(top);
     const vsz = findBox(trs[0]?.boxes || [], "stsz");
     const asz = audio ? findBox(trs[1]?.boxes || [], "stsz") : null;
     if (top.map((b) => b.type).join() !== "ftyp,moov,mdat" || vsz?.count !== sb.frames || trs.length !== (audio ? 2 : 1) ||
       (audio && asz?.count !== audio.track.samples.length)) throw new Error("MP4 read-back failed");
-    if (audio) T.state.audio = audio.stats;
+    const mvhd = findBox(top, "mvhd");
     T.blob = new Blob([bytes], { type: "video/mp4" });
     T.state = {
-      ...T.state, phase: "encoded", bytes: bytes.length, keyframes: samples.filter((s) => s.key).length,
-      mbps: +((bytes.length * 8) / sb.duration / 1e6).toFixed(2), colorSpace,
-      ms: Math.round(performance.now() - t0),
+      ...T.state, phase: "encoded", bytes: bytes.length, keyframes: samples.filter((s) => s.key).length, tracks: trs.length,
+      duration: mvhd ? mvhd.duration / mvhd.timescale : null, mbps: +((bytes.length * 8) / sb.duration / 1e6).toFixed(2), colorSpace,
+      ms: Math.round(performance.now() - t0), audio: audio?.stats || null,
     };
     if (save) {
-      say("Saving trailer.mp4 and stills…");
-      await Promise.all(uploads);
-      if (audio) await post("trailer_audio.wav", toWav(audio.buffer));
-      await post("trailer.mp4", T.blob);
+      say(`Saving ${MP4_NAME}…`);
+      T.state.savedAs = await post(MP4_NAME, T.blob);
       T.state.saved = true;
     }
     T.state.phase = "done";
-    const snd = audio ? ` + AAC ${audio.stats.lufs} LUFS` : " (silent)";
-    say(`Done: ${(bytes.length / 1e6).toFixed(1)} MB, ${sb.frames} frames, ${config.codec}${snd}, ${(T.state.ms / 1000).toFixed(0)} s${save ? " · saved to out/" : ""}`);
+    const snd = audio ? " + temp score (AAC)" : " (silent, no audio track)";
+    say(`Done: ${(bytes.length / 1e6).toFixed(1)} MB, ${sb.frames} frames, ${config.codec}${snd}, ${(T.state.ms / 1000).toFixed(0)} s${save ? ` · saved ${MP4_NAME}` : ""}`);
     $("btn-download").disabled = false;
   } catch (err) {
     T.state = { ...T.state, phase: "error", error: String(err.stack || err) };
@@ -400,7 +359,7 @@ $("btn-download").addEventListener("click", () => {
   if (!T.blob) return;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(T.blob);
-  a.download = "trailer.mp4";
+  a.download = MP4_NAME;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 });
@@ -408,8 +367,8 @@ $("btn-test").addEventListener("click", () => {
   const r = runMp4SelfTest();
   say(r.ok ? `MP4 self-test passed (${r.checks} checks)` : `MP4 self-test FAILED: ${r.fails.join("; ")}`, !r.ok);
 });
-/** Dev check for motion design: render frames a..b and return "i mean diff" per frame (luma sampled every 20 px,
- *  the same grid as the AVFoundation check), so jolts at shot boundaries show up without encoding. */
+/** Dev check for motion design: render frames a..b and return "i mean diff" per frame (luma sampled every 20 px),
+ *  so jolts at shot boundaries show up without encoding. */
 T.motion = (a, b) => {
   let prev = null;
   const rows = [];
@@ -430,9 +389,11 @@ T.motion = (a, b) => {
 };
 T.selfTest = runMp4SelfTest;
 T.muxMp4 = muxMp4;
+T.parseBoxes = parseBoxes;
 T.stage = stage;
 T.sb = sb;
+T.fontsOk = fontsOk;
 T.state = { phase: "ready" };
 $("btn-render").disabled = false;
 T.preview(0);
-say(`Ready: ${sb.frames} frames at ${sb.fps} fps. Press Render.`);
+say(`Ready: ${sb.frames} frames at ${sb.fps} fps${fontsOk ? "" : " · ATLAS FONTS DID NOT LOAD"}. Press Render.`, !fontsOk);

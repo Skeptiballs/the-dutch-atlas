@@ -1,48 +1,73 @@
-"""Lenses = per-hex map overlays built from county data (and land cover).
+"""lenses.json and counties.json: the map overlays and the gemeente table of The Dutch Atlas.
 
-Each US hex is sampled at 7 points (see world.py). A county's population is
-spread over the hexes in proportion to how many of all its sample points fall
-in each hex, so every county's people are counted exactly once. Small counties
-that no sample point hits (e.g. Manhattan, Virginia's independent cities) are
-added in full to the hex holding their centre, or to the nearest US land hex if
-that centre lies on water. Density = people ÷ the hex's land area; every other
-county lens is the mean of the counties in the hex, weighted by those people.
+A **gemeente lens** gives every hex of a gemeente (world `county`, the majority gemeente of the hex) that gemeente's published value:
+gemeente level is fine-grained enough for this map, so nothing is interpolated or weighted. A value CBS or RIVM does not publish is
+`null` (never 0, never an estimate) and stays null on every hex of that gemeente. A **land lens** is computed per hex from world.json
+(height, land-cover shares) and **earthquakes** counts the KNMI catalogue's induced quakes per hex. Water and foreign cells are `null`.
+
+The lens `domain` is the 2nd to 98th percentile of the hex values (rounded outward to two significant digits), as in usaciv; values
+beyond it are drawn at the end colours. The gemeente formulas are shared with counties.json, so a hex shows exactly its row's number.
+The contract is in docs/DATA_CONTRACTS.md ("lenses.json (v3)" and "counties.json (v3)").
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter
+from pathlib import Path
 
 from ..core.geo import MapProjection
 from ..core.hexgrid import HexGrid
+from ..core.paths import WEB_DATA
 from ..core.store import load_interim, load_interim_payload, write_web
-from .cities import nearest_land
-from .disasters import county_declarations
+from .cities import higher_education, home_value, share_65plus
 
-REQUIRES = ["_world", "census_gazetteer", "acs_5yr", "usrc_2020", "cdc_places", "fema_declarations"]
-PRODUCES = ["lenses.json"]
+REQUIRES = ["world.json", "cbs_gebieden", "cbs_kerncijfers", "cbs_inkomen", "cbs_opleiding", "cbs_indeling", "cbs_zonnestroom", "rivm_gezondheid",
+            "knmi_aardbevingen"]
+PRODUCES = ["lenses.json", "counties.json"]
 
 GROUPS = [
     {"id": "people", "name": "People"},
     {"id": "prosperity", "name": "Prosperity"},
     {"id": "knowledge", "name": "Knowledge"},
     {"id": "life", "name": "Daily life"},
-    {"id": "faith", "name": "Faith"},
     {"id": "hazards", "name": "Hazards"},
     {"id": "land", "name": "Land"},
 ]
+# The full lens list, in file order. The ids are a contract with the frontend (docs/DATA_CONTRACTS.md).
+GEMEENTE_IDS = ["density", "aged65", "born_abroad", "income", "home_value", "low_income", "homeowners", "degrees", "wellbeing",
+                "gp_distance", "solar"]
+LAND_IDS = ["height", "woods", "farmland", "built_up"]
+LENS_IDS = ["density", "aged65", "born_abroad", "income", "home_value", "low_income", "homeowners", "degrees", "wellbeing",
+            "gp_distance", "solar", "earthquakes", "height", "woods", "farmland", "built_up"]
+
+DOMAIN_NOTE = " Colours span the 2nd-98th percentile of hexes; values beyond are drawn at the end colours."
+PROVINCE_FIELD = "province"  # counties.json column: index into world.json states
+
+# Ramps: the atlas palettes of docs/design/NOTES.md section 1 (income, density, height, aged65), and for the rest muted
+# hand-coloured ramps in the same family, light to dark.
+RAMPS = {
+    "income": ["#f1e4a8", "#e5bc63", "#d98a48", "#b8503c", "#7a2a2c"],
+    "density": ["#f0e3c8", "#dcbcc0", "#bb8ba5", "#8d5b84", "#4f2f57"],
+    "height": ["#3f6f78", "#86a8a3", "#dfe1c6", "#d6bf7a", "#b5874c", "#7a5232"],
+    "aged65": ["#eef0cf", "#c9d59f", "#97b27c", "#618b5e", "#2f5a40"],
+    "born_abroad": ["#eee8d5", "#cfd2c3", "#9db3b8", "#5f8397", "#2d4a66"],
+    "home_value": ["#f0e6d0", "#dcc596", "#b79a62", "#876f45", "#54452c"],
+    "low_income": ["#f3e4dc", "#e3b9a8", "#cf8b7c", "#a65a56", "#6d3039"],
+    "homeowners": ["#f1ead2", "#e0cf94", "#c1ae62", "#8f8240", "#5b5428"],
+    "degrees": ["#e8eef0", "#b8cfd8", "#82a9be", "#4c7a99", "#264a69"],
+    "wellbeing": ["#eef0d6", "#c3dcb8", "#88c0a0", "#4d9585", "#276058"],
+    "gp_distance": ["#f0e8d6", "#e2c9a4", "#cf9d73", "#a96a4d", "#6c3b2e"],
+    "solar": ["#f7efc4", "#f2d56f", "#e9b03c", "#c8802a", "#8a4e1f"],
+    "earthquakes": ["#f3e6d6", "#e6c0a0", "#d68d6a", "#b25a4a", "#6b2c33"],
+    "woods": ["#e7ecd2", "#b5cf9b", "#7fae72", "#4b8050", "#2a5236"],
+    "farmland": ["#f1edcb", "#dad79b", "#bfc16d", "#8f9a47", "#5c6a2c"],
+    "built_up": ["#eeeae4", "#d0c8c6", "#a89fa8", "#77708a", "#403d5b"],
+}
 
 
-def ratio(rec: dict, num: list[str], den: str) -> float | None:
-    """sum(rec[num]) / rec[den], or None if anything is missing or the denominator is 0."""
-    d = rec.get(den)
-    vals = [rec.get(k) for k in num]
-    if not d or any(v is None for v in vals):
-        return None
-    return sum(vals) / d
-
-
+# ---------------------------------------------------------------- numbers: ratios, rounding, percentiles
 def nice(v: float, up: bool) -> float:
     """v rounded outward (up or down) to 2 significant digits."""
     if v == 0:
@@ -51,483 +76,511 @@ def nice(v: float, up: bool) -> float:
     return round((math.ceil if up else math.floor)(v / mag) * mag, 10)
 
 
-def percentile_domain(values: list, log: bool) -> list[float] | None:
-    """[2nd, 98th] percentile of the non-null hex values, rounded outward; positive values only on a log scale."""
+def percentile_domain(values: list, log: bool = False) -> list[float] | None:
+    """[2nd, 98th] percentile of the non-null hex values, rounded outward; positive values only on a log scale. None if no values."""
     vals = sorted(v for v in values if v is not None and (v > 0 or not log))
     if not vals:
         return None
     lo, hi = vals[int(0.02 * (len(vals) - 1))], vals[int(0.98 * (len(vals) - 1))]
     lo, hi = nice(lo, False), nice(hi, True)
-    return [lo, hi] if hi > lo else [lo, nice(vals[-1], True)]
+    if hi > lo:
+        return [lo, hi]
+    return [lo, nice(max(vals[-1], lo + (abs(lo) or 1) * 0.1), True)]  # a constant lens still gets a usable domain
 
 
-DOMAIN_NOTE = " Colours span the 2nd–98th percentile of hexes; values beyond are drawn at the end colours."
+def diverging_domain(values: list) -> tuple[list[float], list[float]] | None:
+    """(domain, stops) for a lens that diverges at 0: the percentile domain, forced to span 0 (at least -1 and +1), and the six
+    ramp stops in value units: the two blues at the bottom end and halfway, the pale colour at 0 and three earth tones above."""
+    d = percentile_domain(values)
+    if d is None:
+        return None
+    lo, hi = min(d[0], -1), max(d[1], 1)
+    stops = [lo, round(lo / 2, 2), 0, round(hi / 3, 2), round(2 * hi / 3, 2), hi]
+    return [lo, hi], stops
 
 
-# County lenses: id → (how to compute the county value from ACS 5-year, lens metadata).
-COUNTY_LENSES = {
-    "income": (
-        lambda r: r.get("B19013_001"),
-        {
-            "group": "prosperity", "name": "Income", "icon": "l-income", "emoji": "💵",
-            "unit": "median household income, $", "format": "usd", "scale": "linear",
-            "higher_is": "good",
-            "ramp": ["#3a1c0b", "#7a4413", "#b8781f", "#e3b23c", "#f6e27f", "#fffbe0"],
-            "description": "Median household income of the counties in each hex, weighted by population "
-            "(ACS B19013, inflation-adjusted to the last survey year).",
+def share(num, den, digits: int = 4) -> float | None:
+    """num / den rounded; None when either is missing or the denominator is 0 (never a 0 made up from missing data)."""
+    if num is None or not den:
+        return None
+    return round(num / den, digits)
+
+
+def percent_to_fraction(p, digits: int = 4) -> float | None:
+    """A published percentage (0-100) as a 0..1 fraction; None stays None."""
+    return None if p is None else round(p / 100, digits)
+
+
+def spread(by_county: list, county: list[int], owner: list[int]) -> list:
+    """Per-cell values: every Dutch land cell (owner >= 0) with a gemeente gets that gemeente's value (None stays None);
+    water, foreign land and cells without a gemeente are None."""
+    return [by_county[k] if o >= 0 and 0 <= k < len(by_county) else None for k, o in zip(county, owner)]
+
+
+def count_events(events, to_cell, owner: list[int]) -> tuple[list, dict]:
+    """Quakes per Dutch land cell and a report. `events` are (lon, lat) pairs, `to_cell(lon, lat)` returns a cell index or -1.
+    Quakes on water, foreign land or outside the grid are not counted on the map; the report says how many there were."""
+    counts = [0 if o >= 0 else None for o in owner]
+    where = Counter()
+    for lon, lat in events:
+        cell = to_cell(lon, lat)
+        if cell < 0:
+            where["outside"] += 1
+        elif owner[cell] >= 0:
+            counts[cell] += 1
+            where["land"] += 1
+        elif owner[cell] == -2:
+            where["foreign"] += 1
+        else:
+            where["water"] += 1
+    return counts, dict(where)
+
+
+# ---------------------------------------------------------------- gemeente values
+def gemeente_row(code: str, ctx: dict) -> dict:
+    """{lens id: value or None} of one gemeente, for all GEMEENTE_IDS. `ctx` holds the interims' `regions` dicts:
+    kern (cbs_kerncijfers), income, poverty (cbs_inkomen), edu (cbs_opleiding), health (rivm_gezondheid), solar (cbs_zonnestroom)."""
+    k = ctx["kern"].get(code) or {}
+    k26, k25 = k.get("2026") or {}, k.get("2025") or {}
+    pop26 = k26.get("population")
+    abroad = None if None in (k26.get("born_abroad_europe"), k26.get("born_abroad_outside_europe")) else (
+        k26["born_abroad_europe"] + k26["born_abroad_outside_europe"])
+    gp = k25.get("gp_km")
+    kwp = ctx["solar"].get(code)
+    return {
+        "density": None if k26.get("density") is None else round(k26["density"], 1),
+        "aged65": share_65plus(k26),
+        "born_abroad": share(abroad, pop26),
+        "income": ctx["income"].get(code),
+        "home_value": home_value(k26),
+        "low_income": percent_to_fraction(ctx["poverty"].get(code)),
+        "homeowners": percent_to_fraction(k25.get("owner_occupied_pct")),
+        "degrees": higher_education(ctx["edu"].get(code)),
+        "wellbeing": percent_to_fraction(ctx["health"].get(code)),
+        "gp_distance": None if gp is None else round(gp, 1),
+        "solar": share(kwp, pop26, 2),
+    }
+
+
+# ---------------------------------------------------------------- lens definitions
+def lens_meta(ctx_periods: dict) -> dict[str, dict]:
+    """Metadata of every lens except `values` and `domain`. `ctx_periods` has the status text of the solar year."""
+    solar_status = ctx_periods.get("solar_status") or "provisional"
+    return {
+        "density": {
+            "group": "people", "name": "Population density", "icon": "l-density", "emoji": "👥", "unit": "people / km²",
+            "format": "int", "scale": "log", "higher_is": "neutral", "source": "cbs_kerncijfers", "table": "70072ned", "period": "2026",
+            "description": "Inhabitants per km² of land in each gemeente, on 1 January 2026. Every hex shows its gemeente's figure. "
+            "CBS 70072ned, 2026.",
         },
-    ),
-    "home": (
-        lambda r: r.get("B25077_001"),
-        {
-            "group": "prosperity", "name": "Home value", "icon": "l-home", "emoji": "🏠",
-            "unit": "median home value, $", "format": "usd", "scale": "log",
-            "higher_is": "neutral",
-            "ramp": ["#0b2a2e", "#165a5c", "#2f8f83", "#7cc29a", "#d4ecb0", "#ffffe0"],
-            "description": "Median value of owner-occupied homes, weighted by population (ACS B25077).",
+        "aged65": {
+            "group": "people", "name": "Aged 65+", "icon": "l-aged65", "emoji": "🧓", "unit": "share of residents aged 65 or over",
+            "format": "pct", "scale": "linear", "higher_is": "neutral", "source": "cbs_kerncijfers", "table": "70072ned", "period": "2026",
+            "description": "Share of the gemeente's inhabitants aged 65 and over (65 to 79 plus 80+), on 1 January 2026. CBS 70072ned, 2026.",
         },
-    ),
-    "poverty": (
-        lambda r: ratio(r, ["B17001_002"], "B17001_001"),
-        {
-            "group": "prosperity", "name": "Poverty", "icon": "l-poverty", "emoji": "🥣",
-            "unit": "share of people below the poverty line", "format": "pct", "scale": "linear",
-            "higher_is": "bad",
-            "ramp": ["#03051a", "#4c1d4b", "#a11a5b", "#e83f3f", "#f69c73", "#faebdd"],
-            "description": "Share of people whose family income in the past 12 months was below the official "
-            "poverty threshold (ACS B17001 line 2 ÷ line 1; universe: people for whom poverty status is "
-            "determined, which excludes e.g. people in dorms and institutions).",
+        "born_abroad": {
+            "group": "people", "name": "Born abroad", "icon": "l-born-abroad", "emoji": "🌍",
+            "unit": "share of residents born outside the Netherlands", "format": "pct", "scale": "linear", "higher_is": "neutral",
+            "source": "cbs_kerncijfers", "table": "70072ned", "period": "2026",
+            "description": "Share of inhabitants who were born outside the Netherlands (in the rest of Europe or beyond), on 1 January "
+            "2026. It is the country of birth, not the parents' origin. CBS 70072ned, 2026.",
         },
-    ),
-    "age": (
-        lambda r: r.get("B01002_001"),
-        {
-            "group": "people", "name": "Median age", "icon": "l-age", "emoji": "🎂",
-            "unit": "years", "format": "years", "scale": "linear",
-            "higher_is": "neutral",
-            "ramp": ["#00224e", "#35456c", "#666970", "#948e77", "#c8b866", "#fee838"],
-            "description": "Median age of residents (ACS B01002). A hex mixing several counties shows the "
-            "population-weighted mean of their medians, an approximation of the true median.",
+        "income": {
+            "group": "prosperity", "name": "Income", "icon": "l-income", "emoji": "💶", "unit": "€ per inhabitant per year",
+            "format": "int", "scale": "linear", "higher_is": "good", "source": "cbs_inkomen", "table": "85984NED", "period": "2024",
+            "description": "Average personal income per inhabitant of the gemeente, from CBS's neighbourhood key figures (provisional). "
+            "Not published for gemeenten under 2,500 people. CBS 85984NED, 2024 edition.",
         },
-    ),
-    "foreign_born": (
-        lambda r: ratio(r, ["B05012_003"], "B05012_001"),
-        {
-            "group": "people", "name": "Born abroad", "icon": "l-foreign-born", "emoji": "🌍",
-            "unit": "share of residents born outside the U.S.", "format": "pct", "scale": "linear",
-            "higher_is": "neutral",
-            "ramp": ["#0b0405", "#382a54", "#395d9c", "#3497a9", "#60ceac", "#def5e5"],
-            "description": "Share of residents who are foreign-born (ACS B05012 line 3 ÷ line 1).",
+        "home_value": {
+            "group": "prosperity", "name": "Home value", "icon": "l-home", "emoji": "🏠", "unit": "€ average WOZ value",
+            "format": "int", "scale": "linear", "higher_is": "neutral", "source": "cbs_kerncijfers", "table": "70072ned", "period": "2026",
+            "description": "Average WOZ value of homes in the gemeente, the official property valuation (valuation date 1 January 2025, "
+            "published as 2026). CBS 70072ned, 2026.",
         },
-    ),
-    "bachelors": (
-        lambda r: ratio(r, ["B15003_022", "B15003_023", "B15003_024", "B15003_025"], "B15003_001"),
-        {
+        "low_income": {
+            "group": "prosperity", "name": "Low income", "icon": "l-low-income", "emoji": "🥣",
+            "unit": "share of people in poverty", "format": "pct", "scale": "linear", "higher_is": "bad", "source": "cbs_inkomen",
+            "table": "85984NED", "period": "2024",
+            "description": "Share of people living in a household whose income is below the poverty line (CBS's 'personen in armoede'), "
+            "the closest published measure to a low-income share. CBS 85984NED, 2024 edition.",
+        },
+        "homeowners": {
+            "group": "prosperity", "name": "Homeowners", "icon": "l-homeowners", "emoji": "🔑", "unit": "share of homes owner-occupied",
+            "format": "pct", "scale": "linear", "higher_is": "neutral", "source": "cbs_kerncijfers", "table": "70072ned", "period": "2025",
+            "description": "Share of the housing stock that is owned by its resident (koopwoningen), on 1 January 2025: the 2026 figure is "
+            "not published yet. CBS 70072ned, 2025.",
+            "note": "CBS counts homes used as a second home as owner-occupied too.",
+        },
+        "degrees": {
             "group": "knowledge", "name": "Degrees", "icon": "l-degrees", "emoji": "🎓",
-            "unit": "adults 25+ with a bachelor's degree or higher", "format": "pct", "scale": "linear",
-            "higher_is": "good",
-            "ramp": ["#08203e", "#0f4c81", "#2a7fc1", "#5fa8e0", "#a6d1f2", "#eaf5ff"],
-            "description": "Share of adults aged 25 and over whose highest degree is a bachelor's, master's, "
-            "professional or doctorate (ACS B15003 lines 22–25 ÷ line 1).",
+            "unit": "share aged 15-75 with hbo or university", "format": "pct", "scale": "linear", "higher_is": "good",
+            "source": "cbs_opleiding", "table": "86232NED", "period": "2024",
+            "description": "Share of people aged 15 to 75 whose highest completed education is hbo or university, among those whose level is "
+            "known. A survey estimate. CBS 86232NED, 2024.",
         },
-    ),
-    "broadband": (
-        lambda r: ratio(r, ["B28002_004"], "B28002_001"),
-        {
-            "group": "knowledge", "name": "Broadband", "icon": "l-broadband", "emoji": "📡",
-            "unit": "households with a broadband subscription", "format": "pct", "scale": "linear",
-            "higher_is": "good",
-            "ramp": ["#1a0a2e", "#3f1d6b", "#6a3fa0", "#9a72c9", "#c9a9e6", "#f3e8ff"],
-            "description": "Share of households with a broadband internet subscription of any type, "
-            "including cellular data plans (ACS B28002 line 4 ÷ line 1).",
+        "wellbeing": {
+            "group": "life", "name": "Wellbeing", "icon": "l-wellbeing", "emoji": "😊",
+            "unit": "share of adults in good or very good health", "format": "pct", "scale": "linear", "higher_is": "good",
+            "source": "rivm_gezondheid", "table": "50142NED", "period": "2024",
+            "description": "Share of adults (18+) who describe their health as good or very good, from the health survey of the GGDs, "
+            "CBS and RIVM. RIVM 50142NED, Gezondheidsmonitor 2024.",
+            "note": "Measures perceived health, one question in a survey: it stands in for wellbeing and is no happiness score. "
+            "A few small gemeenten have no published value.",
         },
-    ),
-    "commute": (
-        lambda r: ratio(r, ["B08013_001"], "B08303_001"),
-        {
-            "group": "life", "name": "Commute", "icon": "l-commute", "emoji": "🚗",
-            "unit": "mean minutes to work, one way", "format": "minutes", "scale": "linear",
-            "higher_is": "bad",
-            "ramp": ["#2b0b1e", "#5e1742", "#93275f", "#c84f7c", "#ea8fa8", "#fbd9e1"],
-            "description": "Mean one-way travel time to work of workers 16+ who do not work from home "
-            "(ACS B08013 aggregate minutes ÷ B08303 workers).",
+        "gp_distance": {
+            "group": "life", "name": "Distance to a GP", "icon": "l-gp", "emoji": "🩺", "unit": "km", "format": "float",
+            "scale": "linear", "higher_is": "bad", "source": "cbs_kerncijfers", "table": "70072ned", "period": "2025",
+            "description": "Average distance by road from an inhabitant of the gemeente to the nearest GP practice (huisartsenpraktijk), in "
+            "km, 2025. CBS 70072ned, 2025.",
         },
-    ),
-    "homeownership": (
-        lambda r: ratio(r, ["B25003_002"], "B25003_001"),
-        {
-            "group": "life", "name": "Homeowners", "icon": "l-homeownership", "emoji": "🔑",
-            "unit": "occupied homes lived in by their owner", "format": "pct", "scale": "linear",
-            "higher_is": "neutral",
-            "ramp": ["#1c1a05", "#45410f", "#76701d", "#a8a033", "#d4ce62", "#f8f6c4"],
-            "description": "Homeownership rate: owner-occupied ÷ all occupied housing units (ACS B25003).",
+        "solar": {
+            "group": "life", "name": "Solar power", "icon": "l-solar", "emoji": "☀️", "unit": "kWp per inhabitant",
+            "format": "float", "scale": "linear", "higher_is": "neutral", "source": "cbs_zonnestroom", "table": "85005NED", "period": "2025",
+            "description": "Installed capacity of solar panels (kilowatt-peak) per inhabitant, end of 2025, on homes, business roofs and "
+            f"solar parks together ({solar_status}). CBS 85005NED, 2025, and 70072ned for the population.",
+            "note": "Includes solar fields and company roofs, so gemeenten with large solar parks stand out.",
         },
-    ),
-    "uninsured": (
-        lambda r: ratio(r, ["B27010_017", "B27010_033", "B27010_050", "B27010_066"], "B27010_001"),
-        {
-            "group": "life", "name": "Uninsured", "icon": "l-uninsured", "emoji": "🩺",
-            "unit": "share of people without health insurance", "format": "pct", "scale": "linear",
-            "higher_is": "bad",
-            "ramp": ["#1a0505", "#4a0f0f", "#80201a", "#b8452b", "#e07b54", "#f9c9a8"],
-            "description": "Share of the civilian noninstitutionalized population with no health insurance "
-            "coverage (ACS B27010, the four 'no coverage' lines across age groups ÷ line 1).",
+        "earthquakes": {
+            "group": "hazards", "name": "Earthquakes", "icon": "l-earthquakes", "emoji": "💥", "unit": "quakes", "format": "int",
+            "scale": "linear", "higher_is": "bad", "source": "knmi_aardbevingen", "table": "KNMI FDSN", "period": "1986-2025",
+            "description": "Number of induced earthquakes (caused by gas extraction) of magnitude 1.5 or more in each hex, 1 January 1986 to "
+            "31 December 2025. KNMI earthquake catalogue.",
+            "note": "Counts quakes the KNMI catalogue marks as induced; quakes under the sea or in Germany are not on the map. "
+            "Counts are for the hex of the epicentre.",
         },
-    ),
-}
+        "height": {
+            "group": "land", "name": "Height", "icon": "l-height", "emoji": "🌊", "unit": "m vs NAP", "format": "int",
+            "scale": "diverging", "higher_is": "neutral", "source": "ahn", "table": "AHN4", "period": "current",
+            "description": "Mean ground height of the hex in metres relative to NAP (Amsterdam Ordnance Datum, about sea level). Blue is "
+            "below NAP: the polders and the reclaimed land. AHN4 terrain model.",
+        },
+        "woods": {
+            "group": "land", "name": "Woods", "icon": "l-woods", "emoji": "🌲", "unit": "share of land", "format": "pct",
+            "scale": "linear", "higher_is": "neutral", "source": "nbbg", "table": "NBBG2022", "period": "2022",
+            "description": "Share of the hex's land that is forest (Bos). CBS land-use map NBBG2022.",
+        },
+        "farmland": {
+            "group": "land", "name": "Farmland", "icon": "l-farmland", "emoji": "🚜", "unit": "share of land", "format": "pct",
+            "scale": "linear", "higher_is": "neutral", "source": "nbbg", "table": "NBBG2022", "period": "2022",
+            "description": "Share of the hex's land in grassland and arable farmland. CBS land-use map NBBG2022.",
+            "note": "Grassland here also includes parks, sports fields and allotments inside towns, so towns show some farmland.",
+        },
+        "built_up": {
+            "group": "land", "name": "Built-up", "icon": "l-built-up", "emoji": "🏙️", "unit": "share of land", "format": "pct",
+            "scale": "linear", "higher_is": "neutral", "source": "nbbg", "table": "NBBG2022", "period": "2022",
+            "description": "Share of the hex's land that is built up: housing, business parks, roads, railways, airfields and the like. "
+            "CBS land-use map NBBG2022.",
+            "note": "Parks and sports fields inside towns count as grassland, not built-up land.",
+        },
+    }
 
-# Land lenses from the world builder's per-hex land-cover shares (NLCD), 0..100 → 0..1.
-LAND_LENSES = {
-    "forest": (
-        ["forest"],
-        {
-            "name": "Forest", "icon": "l-forest", "emoji": "🌲", 
-            "ramp": ["#0b1f0f", "#14401c", "#1f6b2b", "#3a9443", "#7fc07a", "#d5efcd"],
-            "description": "Share of the hex's land covered by deciduous, evergreen or mixed forest (NLCD).",
-        },
-    ),
-    "farmland": (
-        ["crop", "pasture"],
-        {
-            "name": "Farmland", "icon": "l-farmland", "emoji": "🚜", 
-            "ramp": ["#141d05", "#2f4510", "#557019", "#84a02a", "#b8cf55", "#eef7b8"],
-            "description": "Share of the hex's land in cultivated crops or pasture/hay (NLCD 81 + 82).",
-        },
-    ),
-    "developed": (
-        ["developed"],
-        {
-            "name": "Built-up", "icon": "l-developed", "emoji": "🏙️", 
-            "ramp": ["#121218", "#2c2c3c", "#4b4b66", "#727294", "#a3a3c2", "#e2e2f0"],
-            "description": "Share of the hex's land that is developed at low, medium or high intensity "
-            "(NLCD 22–24; parks and lawns, NLCD 21, are not counted).",
-        },
-    ),
-}
+
+def land_values(world: dict) -> dict[str, list]:
+    """height, woods, farmland and built_up per cell from world.json. Cells without land cover samples get None for the shares."""
+    owner, elev, cover, pct = world["owner"], world["elev"], world["cover"], world["pct"]
+    dutch = [o >= 0 for o in owner]
+    return {
+        "height": [e if d else None for e, d in zip(elev, dutch)],
+        "woods": [round(pct["woods"][i] / 100, 2) if dutch[i] and cover[i] else None for i in range(len(owner))],
+        "farmland": [round((pct["grassland"][i] + pct["arable"][i]) / 100, 2) if dutch[i] and cover[i] else None for i in range(len(owner))],
+        "built_up": [round(pct["urban"][i] / 100, 2) if dutch[i] and cover[i] else None for i in range(len(owner))],
+    }
+
+
+def assemble(world: dict, ctx: dict, events: list, periods: dict) -> tuple[dict, dict, dict]:
+    """(lenses.json, counties.json, report) from world.json and the per-gemeente `ctx` (see gemeente_row)."""
+    grid = HexGrid(**world["grid"])
+    proj = MapProjection(world["projection"]["origin_x"], world["projection"]["origin_y"])
+    owner, county = world["owner"], world["county"]
+    codes = [c["code"] for c in world["counties"]]
+    rows = [gemeente_row(c, ctx) for c in codes]
+    meta = lens_meta(periods)
+    values: dict[str, list] = {lid: spread([r[lid] for r in rows], county, owner) for lid in GEMEENTE_IDS}
+    values["earthquakes"], quake_report = count_events([(e[0], e[1]) for e in events], lambda lon, lat: grid.cell_at(*proj(lon, lat)), owner)
+    values.update(land_values(world))
+
+    lenses = []
+    for lid in LENS_IDS:
+        m = dict(meta[lid])
+        note = m.pop("note", None)
+        lens = {"id": lid, **m, "ramp": RAMPS[lid]}
+        if lid == "height":
+            lens["domain"], lens["stops"] = diverging_domain(values[lid]) or ([-1, 1], [-1, -0.5, 0, 0.33, 0.67, 1])
+            lens["center"] = 0
+        else:
+            lens["domain"] = percentile_domain(values[lid], lens["scale"] == "log")
+            lens["description"] += DOMAIN_NOTE
+        lens["values"] = values[lid]
+        if note:
+            lens["note"] = note
+        lenses.append(lens)
+    groups = [g for g in GROUPS if any(le["group"] == g["id"] for le in lenses)]
+    lenses_doc = {"vintage": "CBS StatLine 2024-2026, RIVM Gezondheidsmonitor 2024, KNMI 1986-2025, AHN4, NBBG2022", "groups": groups,
+                  "lenses": lenses}
+
+    cells = Counter(k for k, o in zip(county, owner) if o >= 0 and k >= 0)
+    province_of = ctx["province_of"]
+    provinces = {p["code"]: i for i, p in enumerate(world["states"])}
+    fields = [
+        {"key": "code", "label": "Code", "format": "text", "unit": None, "higher_is": "neutral", "source": "cbs_gebieden",
+         "description": "CBS gemeente code (GM....)."},
+        {"key": "name", "label": "Gemeente", "format": "text", "unit": None, "higher_is": "neutral", "source": "cbs_gebieden",
+         "description": "Gemeente name (CBS, 1 January 2026)."},
+        {"key": PROVINCE_FIELD, "label": "Province", "format": "int", "unit": "index", "higher_is": "neutral", "source": "cbs_indeling",
+         "description": "Index into world.json states (the 12 provinces)."},
+        {"key": "population", "label": "Population", "format": "int", "unit": "people", "higher_is": "neutral",
+         "source": "cbs_kerncijfers", "description": "Inhabitants on 1 January 2026. CBS 70072ned."},
+        {"key": "cells", "label": "Hexes", "format": "int", "unit": "hexes", "higher_is": "neutral", "source": "world",
+         "description": "Number of hexes of the map whose majority gemeente this is (0 for a gemeente too small to own one)."},
+    ]
+    for lid in GEMEENTE_IDS:
+        le = next(x for x in lenses if x["id"] == lid)
+        fields.append({"key": lid, "label": le["name"], "format": le["format"], "unit": le["unit"], "higher_is": le["higher_is"],
+                       "source": le["source"], "description": le["description"]})
+    columns = [f["key"] for f in fields]
+    table = []
+    for k, code in enumerate(codes):
+        pop = (ctx["kern"].get(code) or {}).get("2026", {}).get("population")
+        table.append([code, ctx["names"][code], provinces.get(province_of.get(code), None), pop, cells.get(k, 0),
+                      *[rows[k][lid] for lid in GEMEENTE_IDS]])
+    counties_doc = {"vintage": lenses_doc["vintage"], "fields": fields, "columns": columns, "rows": table}
+    return lenses_doc, counties_doc, {"quakes": quake_report, "n_quakes": len(events)}
 
 
 def build() -> None:
-    world = load_interim("_world")
-    gaz = load_interim("census_gazetteer")
-    acs_payload = load_interim_payload("acs_5yr")
-    acs = acs_payload["data"]["geos"]
-    proj = MapProjection(**world["projection"])
-    grid = HexGrid(**world["grid"])
-    owner = world["owner"]
-    samples = world["county_samples"]
-    hex_area = 1.5 * math.sqrt(3) * grid.radius**2
-    state_index = {fips: i for i, fips in enumerate(world["states"])}
-
-    total_hits = Counter(k for s in samples for k in s if k >= 0)
-
-    county = []  # aligned with world["counties"]
-    for geoid in world["counties"]:
-        rec = acs.get("0500000US" + geoid, {})
-        pop = rec.get("B01003_001")
-        county.append(
-            {"geoid": geoid, "pop": pop, **{lid: f(rec) for lid, (f, _) in COUNTY_LENSES.items()}}
-            if pop is not None
-            else None
-        )
-
-    # Unsampled counties go to the hex holding their centre (moved onto US land if needed).
-    small_by_cell: dict[int, list[int]] = {}
-    moved, lost = [], []
-    for k, c in enumerate(county):
-        if not c or total_hits[k]:
-            continue
-        g = gaz["counties"].get(c["geoid"])
-        if not g:
-            lost.append(c["geoid"])
-            continue
-        x, y = proj(g["lon"], g["lat"])
-        cell = grid.cell_at(x, y)
-        if cell < 0 or not samples[cell]:
-            cell = nearest_land(grid, owner, max(cell, 0), x, y, state_index.get(c["geoid"][:2], -1))
-            moved.append(g["name"])
-        if cell < 0:
-            lost.append(c["geoid"])
-            continue
-        small_by_cell.setdefault(cell, []).append(k)
-
-    people = [None] * grid.size
-    weights: list[list[tuple[int, float]]] = [[] for _ in range(grid.size)]
-    density = [None] * grid.size
-    for i, s in enumerate(samples):
-        if not s:
-            continue
-        parts = [(k, county[k]["pop"] * hits / total_hits[k]) for k, hits in Counter(x for x in s if x >= 0).items() if county[k]]
-        parts += [(k, county[k]["pop"]) for k in small_by_cell.get(i, [])]
-        land = sum(1 for x in s if x >= 0) or 1  # a hex whose samples all miss counties still counts its centre
-        weights[i] = parts
-        if parts:
-            people[i] = sum(p for _, p in parts)
-            density[i] = round(people[i] / (hex_area * land / len(s)), 2)
-
-    total_counties = sum(c["pop"] for c in county if c)
-    total_hexes = sum(p for p in people if p)
-    print(f"    population on hexes {total_hexes:,.0f} of {total_counties:,.0f} ({total_hexes / total_counties:.4%})")
-    if moved:
-        print(f"    {len(moved)} unsampled counties moved off water: {', '.join(moved)}")
-    if lost:
-        print(f"    {len(lost)} counties not placed: {', '.join(lost)}")
-
-    lenses = [
-        {
-            "id": "density", "group": "people", "name": "Population", "icon": "l-people", "emoji": "👥",
-            "unit": "people / km²", "format": "int", "scale": "log", 
-            "ramp": ["#1b1035", "#4b2377", "#9a3b8a", "#e0645e", "#f9b24a", "#fff3a8"], "higher_is": "neutral",
-            "source": "acs_5yr",
-            "description": "Residents per km² of land. Each county's population (ACS B01003) is spread over its "
-            "hexes in proportion to how much of the county each hex covers.",
-            "values": density,
-        }
-    ]
-    for lid, (_, meta) in COUNTY_LENSES.items():
-        values = [None] * grid.size
-        for i, parts in enumerate(weights):
-            vals = [(county[k][lid], p) for k, p in parts if county[k][lid] is not None]
-            wsum = sum(p for _, p in vals)
-            if wsum:
-                v = sum(v * p for v, p in vals) / wsum
-                values[i] = round(v, 4) if meta["format"] == "pct" else round(v, 1 if v < 1000 else 0)
-        lenses.append({"id": lid, **meta, "source": "acs_5yr", "values": values})
-
-    pct = world.get("pct")
-    if pct:
-        cover = world.get("cover") or [1] * grid.size  # cover 0 = no land-cover samples: no data, not 0%
-        for lid, (keys, meta) in LAND_LENSES.items():
-            values = [
-                round(sum(pct[k][i] for k in keys) / 100, 2) if owner[i] >= 0 and cover[i] else None
-                for i in range(grid.size)
-            ]
-            lenses.append(
-                {
-                    "id": lid, "group": "land", **meta, "unit": "share of land", "format": "pct",
-                    "scale": "linear", "higher_is": "neutral", "source": "nlcd", "values": values,
-                }
-            )
-    else:
-        print("    _world has no land-cover shares (pct) yet: land lenses skipped")
-
-    lenses += community_lenses(world["counties"], county, weights, acs)
-
-    for lens in lenses:
-        if "domain" in lens:  # fixed by the lens itself (categorical, or a clamped scale)
-            continue
-        lens["domain"] = percentile_domain(lens["values"], lens["scale"] == "log")
-        lens["description"] += DOMAIN_NOTE
-
-    groups = [g for g in GROUPS if any(l["group"] == g["id"] for l in lenses)]
-    write_web("lenses.json", {"vintage": acs_payload["vintage"], "groups": groups, "lenses": lenses})
+    world = _load(WEB_DATA / "world.json")  # the finished map: owner, county, elev, cover, pct, projection and the gemeente list
+    kern = load_interim("cbs_kerncijfers")["regions"]
+    inkomen = load_interim("cbs_inkomen")
+    solar = load_interim_payload("cbs_zonnestroom")["data"]
+    ctx = {
+        "kern": kern,
+        "income": inkomen["regions"],
+        "poverty": inkomen["poverty"],
+        "edu": load_interim("cbs_opleiding")["regions"],
+        "health": load_interim("rivm_gezondheid")["regions"],
+        "solar": solar["regions"],
+        "names": {g["code"]: g["name"] for g in load_interim("cbs_gebieden")["gemeenten"]},
+        "province_of": {c: g["province"] for c, g in load_interim("cbs_indeling")["gemeenten"].items()},
+    }
+    events = [[e[0], e[1]] for e in load_interim("knmi_aardbevingen")["induced"]]
+    lenses_doc, counties_doc, report = assemble(world, ctx, events, {"solar_status": _status_text(solar.get("status"))})
+    for lens in lenses_doc["lenses"]:
+        nulls = sum(v is None for v in lens["values"])
+        print(f"    {lens['id']:<12} {lens['table']:<10} {lens['period']:<9} domain {lens['domain']}  nulls {nulls}")
+    q = report["quakes"]
+    print(f"    induced quakes in the catalogue box: {report['n_quakes']}; on Dutch land hexes {q.get('land', 0)}, on Dutch water hexes "
+          f"{q.get('water', 0)}, on foreign land {q.get('foreign', 0)}, outside the frame {q.get('outside', 0)}")
+    write_web("lenses.json", _round_values(lenses_doc))
+    write_web("counties.json", counties_doc)
 
 
-# ---------------------------------------------------------------- faith, wellbeing, disaster and veteran lenses
-#
-# Faith (2020 U.S. Religion Census), Wellbeing (id amenities; CDC PLACES), Disasters (OpenFEMA) and Veterans (ACS).
-# They are appended after the land lenses so the existing lenses keep their positions. Each county value
-# is spread to hexes exactly like the lenses above (population-weighted over the hex's county parts).
-# The county formulas live here so counties.json computes the identical numbers.
-
-FAITH_CATEGORIES = [
-    {"id": "evangelical", "name": "Evangelical Protestant", "color": "#c8643b",
-     "description": "ARDA's Evangelical Protestant tradition (e.g. Southern Baptists, non-denominational churches, Assemblies of God)."},
-    {"id": "mainline", "name": "Mainline Protestant", "color": "#4f7cc0",
-     "description": "ARDA's Mainline Protestant tradition (e.g. United Methodist, ELCA Lutheran, Presbyterian USA, Episcopal)."},
-    {"id": "black_protestant", "name": "Black Protestant", "color": "#8a5bb5",
-     "description": "ARDA's Black Protestant tradition (historically Black denominations; under-reported in 2020)."},
-    {"id": "catholic", "name": "Catholic", "color": "#e3b23c", "description": "The Catholic Church."},
-    {"id": "orthodox", "name": "Orthodox Christian", "color": "#2f9e95", "description": "Eastern and Oriental Orthodox churches."},
-    {"id": "lds", "name": "Latter-day Saints", "color": "#6aa84f",
-     "description": "The Church of Jesus Christ of Latter-day Saints (split out of ARDA's 'Other')."},
-    {"id": "other", "name": "Other faiths", "color": "#9a9aa8",
-     "description": "ARDA's 'Other' tradition without the Latter-day Saints: Jewish, Muslim, Buddhist, Hindu and other groups."},
-]
-FAITH_NOTE = ("Counts adherents of congregations where they worship, not residents' beliefs. About half of Americans "
-              "are counted, and some traditions (notably historically Black churches) are under-reported. 2020 data. "
-              "Connecticut not shown.")
-AMENITY_MEASURES = ["mhlth", "depression", "ghlth", "lpa"]
-AMENITIES_NOTE = "Model-based CDC estimates of adult health, not a happiness survey. No data for Kentucky or Pennsylvania (2025 release)."
-DISASTERS_NOTE = "A declaration is an administrative act that unlocks federal aid, not a measure of damage."
+def _status_text(status: str | None) -> str:
+    return {"NaderVoorlopig": "second provisional figures", "Voorlopig": "provisional figures", "Definitief": "final figures"}.get(
+        status or "", "provisional figures")
 
 
-def faith_county(rec: dict | None) -> dict | None:
-    """USRC county record → {"faith": adherents per 100 residents, "trad": {category: adherents}}; None if no data."""
-    if not rec or rec.get("adherents") is None or not rec.get("pop"):
-        return None
-    trad = {c["id"]: rec.get(c["id"]) or 0 for c in FAITH_CATEGORIES}
-    trad["other"] = max((rec.get("other") or 0) - (rec.get("lds") or 0), 0)
-    return {"faith": rec["adherents"] / rec["pop"] * 100, "trad": trad}
+def _round_values(doc: dict) -> dict:
+    """Values are already rounded where they are made; this only turns integral floats into ints so the file stays small."""
+    for lens in doc["lenses"]:
+        lens["values"] = [int(v) if isinstance(v, float) and v.is_integer() else v for v in lens["values"]]
+    return doc
 
 
-def dominant_tradition(trad: dict) -> int | None:
-    """Index into FAITH_CATEGORIES of the largest tradition, or None if no adherents were reported."""
-    best = max(range(len(FAITH_CATEGORIES)), key=lambda i: trad.get(FAITH_CATEGORIES[i]["id"], 0))
-    return best if trad.get(FAITH_CATEGORIES[best]["id"], 0) > 0 else None
+# ---------------------------------------------------------------- check
+def _load(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def amenities_by_county(places: dict, geoids: list[str]) -> tuple[dict, dict]:
-    """geoid → amenities index (100 − 10 × mean z of AMENITY_MEASURES), plus the z-score reference stats.
-
-    z-scores use the mean and standard deviation over the map's counties that have all four measures
-    (unweighted). Counties missing any of them get None (never imputed)."""
-    rows = {g: places.get(g) for g in geoids}
-    full = {g: r for g, r in rows.items() if r and all(r.get(m) is not None for m in AMENITY_MEASURES)}
-    stats = {}
-    for m in AMENITY_MEASURES:
-        vals = [r[m] for r in full.values()]
-        mean = sum(vals) / len(vals)
-        stats[m] = (mean, math.sqrt(sum((v - mean) ** 2 for v in vals) / len(vals)))
-    out = {g: (100 - 10 * sum((r[m] - stats[m][0]) / stats[m][1] for m in AMENITY_MEASURES) / len(AMENITY_MEASURES))
-           if g in full else None for g, r in rows.items()}
-    return out, stats
+def _lens_range(lens: dict) -> tuple[float, float] | None:
+    vals = [v for v in lens["values"] if v is not None]
+    return (min(vals), max(vals)) if vals else None
 
 
-def veterans_share(rec: dict) -> float | None:
-    return ratio(rec, ["B21001_002"], "B21001_001")
-
-
-def _optional(name: str):
+def check(web_dir: Path) -> list[tuple[str, str]]:
+    web = Path(web_dir)
+    lpath, cpath, wpath = web / "lenses.json", web / "counties.json", web / "world.json"
+    if not lpath.exists():
+        return [("NOTE", "lenses.json is missing")]
     try:
-        return load_interim_payload(name)
-    except FileNotFoundError:
-        print(f"    ! interim {name} missing: its lens is skipped (run: uv run python -m pipeline fetch {name} && "
-              f"uv run python -m pipeline process {name})")
-        return None
+        doc = _load(lpath)
+    except ValueError as exc:
+        return [("FAIL", f"lenses.json is not valid JSON: {exc}")]
+    lenses = doc.get("lenses") if isinstance(doc, dict) else None
+    if not lenses:
+        return [("NOTE", "lenses.json is a placeholder (no lenses): not built yet")]
+    if not wpath.exists():
+        return [("NOTE", "world.json is missing: lenses not checked against the map")]
+    world = _load(wpath)
+    out: list[tuple[str, str]] = []
+    n = world["grid"]["cols"] * world["grid"]["rows"]
+    owner, county = world["owner"], world["county"]
+    dutch = [i for i in range(n) if owner[i] >= 0]
+    by_id = {le.get("id"): le for le in lenses}
 
+    missing = [lid for lid in LENS_IDS if lid not in by_id]
+    extra = [lid for lid in by_id if lid not in LENS_IDS]
+    out.append(("FAIL", f"lenses missing: {', '.join(missing)}") if missing else ("PASS", f"all {len(LENS_IDS)} lenses present"))
+    if extra:
+        out.append(("NOTE", f"lenses not in the contract: {', '.join(map(str, extra))}"))
+    group_ids = {g.get("id") for g in doc.get("groups", [])}
+    keys = {"id", "group", "name", "icon", "emoji", "unit", "format", "scale", "domain", "ramp", "higher_is", "source", "description", "values"}
+    nulls = []
+    for lid in LENS_IDS:
+        le = by_id.get(lid)
+        if le is None:
+            continue
+        absent = keys - le.keys()
+        if absent:
+            out.append(("FAIL", f"{lid}: keys missing: {', '.join(sorted(absent))}"))
+            continue
+        vals = le["values"]
+        if len(vals) != n:
+            out.append(("FAIL", f"{lid}: {len(vals)} values, expected {n} (one per cell)"))
+            continue
+        if le["group"] not in group_ids:
+            out.append(("FAIL", f"{lid}: group {le['group']!r} is not in groups"))
+        stray = [i for i in range(n) if vals[i] is not None and owner[i] < 0]
+        if stray:
+            out.append(("FAIL", f"{lid}: {len(stray)} values on water or foreign cells (must be null)"))
+        if any(v is not None and not isinstance(v, (int, float)) for v in vals):
+            out.append(("FAIL", f"{lid}: a value is not a number"))
+            continue
+        if le["format"] == "pct" and any(v is not None and not 0 <= v <= 1 for v in vals):
+            out.append(("FAIL", f"{lid}: pct values must be 0..1 fractions"))
+        rng, dom = _lens_range(le), le["domain"]
+        if not (isinstance(dom, list) and len(dom) == 2 and dom[0] < dom[1]):
+            out.append(("FAIL", f"{lid}: domain {dom} is not [lo, hi] with lo < hi"))
+        elif rng and (dom[0] > rng[1] or dom[1] < rng[0]):
+            out.append(("WARN", f"{lid}: domain {dom} does not overlap the values {rng}"))
+        elif rng:
+            spanned = sum(1 for v in vals if v is not None and dom[0] <= v <= dom[1]) / sum(v is not None for v in vals)
+            if spanned < 0.9:  # a 2nd-98th percentile domain holds at least ~96% of the hexes
+                out.append(("WARN", f"{lid}: the domain {dom} holds only {spanned:.0%} of the values"))
+        if le["scale"] == "log" and dom[0] <= 0:
+            out.append(("FAIL", f"{lid}: a log scale needs a positive domain, got {dom}"))
+        if not le.get("source"):
+            out.append(("FAIL", f"{lid}: no source"))
+        nnull = sum(vals[i] is None for i in dutch)
+        nulls.append(f"{lid} {nnull}")
+        if nnull and lid in GEMEENTE_IDS + ["earthquakes", "height"] and nnull > 0.05 * len(dutch):
+            out.append(("WARN", f"{lid}: {nnull} of {len(dutch)} Dutch land hexes are null"))
+    out.append(("NOTE", f"null Dutch land hexes of {len(dutch)} per lens: " + ", ".join(nulls)))
+    h = by_id.get("height")
+    if h and h.get("scale") == "diverging":
+        d, st = h["domain"], h.get("stops") or []
+        ok = d[0] < 0 < d[1] and h.get("center") == 0 and len(st) == len(h["ramp"]) and st == sorted(st) and st[0] == d[0] and st[-1] == d[1]
+        out.append(("PASS", f"height: diverging at 0, domain {d}, {len(st)} stops") if ok else ("FAIL", f"height: bad diverging domain/stops {d} {st}"))
+    elif h:
+        out.append(("FAIL", "height must have scale 'diverging'"))
 
-def _spread(weights, cvals: list, digits: int) -> list:
-    """Population-weighted mean of the county values over each hex's parts (None where no part has a value)."""
-    out = [None] * len(weights)
-    for i, parts in enumerate(weights):
-        vals = [(cvals[k], p) for k, p in parts if cvals[k] is not None]
-        wsum = sum(p for _, p in vals)
-        if wsum:
-            out[i] = round(sum(v * p for v, p in vals) / wsum, digits)
+    out += _spot_checks(world, by_id, owner, county)
+    out += _check_counties(cpath, world, by_id, owner, county)
     return out
 
 
-def community_lenses(geoids: list[str], county: list, weights, acs: dict) -> list[dict]:
-    lenses = []
-    usrc = _optional("usrc_2020")
-    if usrc:
-        fc = [faith_county(usrc["data"]["counties"].get(g)) if county[k] else None for k, g in enumerate(geoids)]
-        trad_idx = []
-        for i, parts in enumerate(weights):  # hex tradition: adherents of each tradition summed over the hex's county parts
-            tot = Counter()
-            for k, p in parts:
-                if fc[k] and county[k]["pop"]:
-                    for t, a in fc[k]["trad"].items():
-                        tot[t] += a * p / county[k]["pop"]
-            trad_idx.append(dominant_tradition(tot) if tot else None)
-        common = {"group": "faith", "source": "usrc_2020", "note": FAITH_NOTE, "higher_is": "neutral"}
-        lenses.append({
-            "id": "faith", "name": "Faith", "icon": "l-faith", "emoji": "🕍", **common,
-            "unit": "adherents per 100 residents", "format": "float", "scale": "linear", "domain": [0, 100],
-            "ramp": ["#1a1033", "#3d2466", "#6b3d8f", "#a5649c", "#d99a8f", "#f7dca0"],
-            "description": "Religious adherents per 100 residents in 2020: adherents reported by the congregations in "
-            "each county (members, their children and regular attenders, counted where the congregation meets) ÷ "
-            "the 2020 population × 100, population-weighted over a hex's counties. Computed from the counts, not "
-            "the file's rate columns. A county with a large church drawing from its neighbours can exceed 100; the "
-            "colours stop at 100. Source: 2020 U.S. Religion Census (ASARB), via the Association of Religion Data "
-            "Archives (theARDA.com). Connecticut is blank because the census uses its 8 old counties.",
-            "values": _spread(weights, [f["faith"] if f else None for f in fc], 1),
-        })
-        lenses.append({
-            "id": "faith_tradition", "name": "Largest tradition", "icon": "l-faith-tradition", "emoji": "⛪", **common,
-            "unit": "largest religious tradition by adherents", "format": "category", "scale": "linear",
-            "categories": FAITH_CATEGORIES, "ramp": [c["color"] for c in FAITH_CATEGORIES],
-            "domain": [0, len(FAITH_CATEGORIES) - 1],
-            "description": "The religious tradition with the most adherents in 2020 (ARDA's six traditions, with "
-            "Latter-day Saints split out of 'Other'), summing each tradition's adherents over the counties in the "
-            "hex in proportion to how much of each county the hex covers. 'Largest' can mean a plurality of a small "
-            "share of residents. Source: 2020 U.S. Religion Census (ASARB) via ARDA. Connecticut is blank.",
-            "values": trad_idx,
-        })
-
-    places = _optional("cdc_places")
-    if places:
-        idx, stats = amenities_by_county(places["data"]["counties"], geoids)
-        recipe = "; ".join(f"{m} {stats[m][0]:.1f}% ± {stats[m][1]:.1f}" for m in AMENITY_MEASURES)
-        release = places["data"].get("release") or ""
-        lenses.append({
-            "id": "amenities", "group": "life", "name": "Wellbeing", "icon": "l-amenities", "emoji": "🎭",
-            "unit": "index (100 = average county)", "format": "float", "scale": "linear", "higher_is": "good",
-            "ramp": ["#3b0a1e", "#7a1f3d", "#b9534f", "#e3a35c", "#c9d97a", "#7ecf8e"],
-            "source": "cdc_places", "note": AMENITIES_NOTE,
-            "description": "A health and wellbeing index (standing in for the strategy-game Amenities) from CDC "
-            f"PLACES {release} age-adjusted estimates for adults: "
-            "100 − 10 × the mean z-score of four shares — frequent mental distress (mhlth), depression, fair or poor "
-            "self-rated health (ghlth) and no leisure-time physical activity (lpa). Each z-score compares the county "
-            f"with the mean ± standard deviation of all mapped counties ({recipe}). 110 means one standard deviation "
-            "better than average on all four. Population-weighted over a hex's counties. Null where PLACES has no "
-            "data (all of Kentucky and Pennsylvania in this release): never imputed.",
-            "values": _spread(weights, [idx[g] if county[k] else None for k, g in enumerate(geoids)], 1),
-        })
-
-    fema = _optional("fema_declarations")
-    if fema:
-        per = county_declarations(fema["data"], geoids)
-        start, as_of = fema["data"]["window_start"], fema["data"]["as_of"]
-        lenses.append({
-            "id": "disasters", "group": "hazards", "name": "Disasters", "icon": "l-disasters", "emoji": "🌪️",
-            "unit": "major-disaster declarations", "format": "int", "scale": "linear", "higher_is": "bad",
-            "ramp": ["#14161f", "#2e2a4a", "#5b3466", "#93405f", "#cf6a4a", "#f4b860"],
-            "source": "fema_declarations", "note": DISASTERS_NOTE,
-            "description": f"Distinct FEMA major-disaster (DR) declarations naming the county from {start} to {as_of}, "
-            "each disaster counted once (Biological/COVID-19, emergency and fire-management declarations excluded; "
-            "statewide declarations are not counted for counties). A hex shows the population-weighted mean of its counties, rounded to a whole number. "
-            "Connecticut's planning regions count a disaster declared for any old county they overlap.",
-            "values": [None if v is None else int(round(v))
-                       for v in _spread(weights, [per[g]["total"] if county[k] else None for k, g in enumerate(geoids)], 1)],
-        })
-
-    vet = [veterans_share(acs.get("0500000US" + g, {})) if county[k] else None for k, g in enumerate(geoids)]
-    if any(v is not None for v in vet):
-        lenses.append({
-            "id": "veterans", "group": "people", "name": "Veterans", "icon": "l-veterans", "emoji": "🎖️",
-            "unit": "share of civilian adults who are veterans", "format": "pct", "scale": "linear", "higher_is": "neutral",
-            "ramp": ["#0d1a12", "#1f3d2a", "#3b6340", "#6b8a4e", "#a9b46a", "#ece2a6"],
-            "source": "acs_5yr",
-            "description": "Share of the civilian population aged 18 and over who are veterans (ACS B21001 line 2 ÷ "
-            "line 1), population-weighted over a hex's counties. Active-duty service members are not civilians "
-            "and are not in this count.",
-            "values": [round(v, 4) if v is not None else None for v in _spread(weights, vet, 6)],
-        })
-    return lenses
+def _gem_index(world: dict, name: str) -> int | None:
+    for k, c in enumerate(world["counties"]):
+        if c["name"] == name:
+            return k
+    return None
 
 
-def check(web_dir) -> list[tuple[str, str]]:
-    """Faith, wellbeing, disaster and veteran lenses: presence, notes, category shape and coverage (pipeline.check validates the general shape)."""
-    import json
-    from pathlib import Path
+def _mean(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
 
-    path = Path(web_dir) / "lenses.json"
-    if not path.exists():
-        return [("NOTE", "lenses.json missing (pipeline.check reports it)")]
-    doc = json.loads(path.read_text())
-    by_id = {l.get("id"): l for l in doc.get("lenses", []) if isinstance(l, dict)}
-    out = []
-    expect = {"faith": "usrc_2020", "faith_tradition": "usrc_2020", "amenities": "cdc_places",
-              "disasters": "fema_declarations", "veterans": "acs_5yr"}
-    for lid, src in expect.items():
-        lens = by_id.get(lid)
-        if lens is None:
-            out.append(("NOTE", f"lens {lid} not built (needs interim {src})"))
+
+def _spot_checks(world: dict, by_id: dict, owner: list, county: list) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+
+    def hexes(name):
+        k = _gem_index(world, name)
+        return [i for i in range(len(owner)) if k is not None and county[i] == k and owner[i] >= 0]
+
+    def verdict(ok: bool, text: str, strict: bool = False):
+        out.append(("PASS", text) if ok else ("NOTE" if not strict else "WARN", "spot check not met: " + text))
+
+    deg = by_id.get("degrees")
+    if deg:
+        allv = [deg["values"][i] for i in range(len(owner)) if owner[i] >= 0 and deg["values"][i] is not None]
+        med = sorted(allv)[len(allv) // 2] if allv else None
+        for g in ("Amsterdam", "Utrecht"):
+            hs = hexes(g)
+            if not hs:
+                out.append(("NOTE", f"spot check: {g} owns no hex"))
+                continue
+            v = deg["values"][hs[0]]
+            verdict(v is not None and med is not None and v > med * 1.15, f"degrees: {g} {v} is well above the median hex {med}")
+    h = by_id.get("height")
+    if h:
+        fl = [i for i in range(len(owner)) if owner[i] >= 0 and world["states"][owner[i]]["name"] == "Flevoland"]
+        below = [i for i in fl if h["values"][i] is not None and h["values"][i] < 0]
+        verdict(bool(fl) and len(below) >= 0.9 * len(fl), f"height: {len(below)} of {len(fl)} Flevoland hexes are below NAP")
+        hi = [h["values"][i] for i in range(len(owner)) if owner[i] >= 0 and h["values"][i] is not None]
+        out.append(("NOTE", f"height: Dutch land hexes range {min(hi)} to {max(hi)} m vs NAP, {sum(v < 0 for v in hi)} below NAP"))
+    w = by_id.get("woods")
+    if w:
+        allv = [w["values"][i] for i in range(len(owner)) if owner[i] >= 0 and w["values"][i] is not None]
+        nat = _mean(allv)
+        vel = [w["values"][i] for g in ("Ede", "Apeldoorn", "Epe", "Ermelo", "Nunspeet") for i in hexes(g)]
+        m = _mean(vel)
+        verdict(m is not None and nat is not None and m > 2 * nat, f"woods: the Veluwe gemeenten average {m if m is None else round(m, 2)} against {nat if nat is None else round(nat, 2)} nationally")
+    d = by_id.get("density")
+    if d:
+        a, g = [d["values"][i] for i in hexes("Amsterdam")[:1]], [d["values"][i] for i in hexes("Schiermonnikoog")[:1]]
+        if a and g:
+            verdict(a[0] is not None and g[0] is not None and a[0] > 20 * g[0], f"density: Amsterdam {a[0]} against Schiermonnikoog {g[0]} per km2")
+    q = by_id.get("earthquakes")
+    if q:
+        tot = sum(v for v in q["values"] if v)
+        gr = [q["values"][i] for i in range(len(owner)) if owner[i] >= 0 and world["states"][owner[i]]["name"] in ("Groningen", "Drenthe")]
+        share_gr = sum(v for v in gr if v) / tot if tot else 0
+        verdict(tot > 0 and share_gr > 0.7, f"earthquakes: {tot} quakes on land hexes, {share_gr:.0%} of them in Groningen and Drenthe")
+    return out
+
+
+def _check_counties(cpath: Path, world: dict, by_id: dict, owner: list, county: list) -> list[tuple[str, str]]:
+    if not cpath.exists():
+        return [("NOTE", "counties.json is missing")]
+    try:
+        doc = _load(cpath)
+    except ValueError as exc:
+        return [("FAIL", f"counties.json is not valid JSON: {exc}")]
+    out: list[tuple[str, str]] = []
+    cols, fields, rows = doc.get("columns"), doc.get("fields"), doc.get("rows")
+    if not (isinstance(cols, list) and isinstance(fields, list) and isinstance(rows, list)):
+        return [("FAIL", "counties.json needs columns, fields and rows")]
+    if cols != [f.get("key") for f in fields]:
+        out.append(("FAIL", "counties.json: fields[j].key must equal columns[j]"))
+    need = ["code", "name", PROVINCE_FIELD, "population", "cells", *GEMEENTE_IDS]
+    if cols != need:
+        out.append(("FAIL", f"counties.json columns are {cols}, expected {need}"))
+        return out
+    ng = len(world["counties"])
+    if len(rows) != ng:
+        out.append(("FAIL", f"counties.json has {len(rows)} rows, expected {ng} gemeenten"))
+        return out
+    if any(len(r) != len(cols) for r in rows):
+        out.append(("FAIL", "counties.json: a row has the wrong number of values"))
+        return out
+    if [r[0] for r in rows] != [c["code"] for c in world["counties"]]:
+        out.append(("FAIL", "counties.json rows are not in world.json counties order"))
+    if any(r[2] is None or not 0 <= r[2] < len(world["states"]) for r in rows):
+        out.append(("FAIL", "counties.json: a province index is missing or out of range"))
+    dutch = sum(1 for o, k in zip(owner, county) if o >= 0 and k >= 0)
+    if sum(r[4] for r in rows) != dutch:
+        out.append(("FAIL", f"counties.json: cells add up to {sum(r[4] for r in rows)}, the map has {dutch} Dutch land hexes"))
+    # a hex shows exactly its gemeente's row
+    bad = 0
+    for lid in GEMEENTE_IDS:
+        j, vals = cols.index(lid), by_id.get(lid, {}).get("values")
+        if vals is None:
             continue
-        vals = lens.get("values") or []
-        n = sum(1 for v in vals if v is not None)
-        if lid != "veterans" and not lens.get("note"):
-            out.append(("FAIL", f"lens {lid}: the legend caveat (note) is required"))
-        if lid == "faith_tradition":
-            cats = lens.get("categories") or []
-            counts = Counter(v for v in vals if v is not None)
-            mix = ", ".join(f"{cats[i]['id']} {c}" for i, c in counts.most_common() if i < len(cats))
-            out.append(("PASS", f"lens {lid}: {n} hexes; {mix}"))
-        elif lid == "faith" and lens.get("domain") != [0, 100]:
-            out.append(("FAIL", "lens faith: domain must be clamped to [0, 100]"))
-        else:
-            nums = sorted(v for v in vals if v is not None)
-            if nums:
-                out.append(("PASS", f"lens {lid}: {n} hexes, median {nums[len(nums) // 2]}, range {nums[0]}…{nums[-1]}"))
+        bad += sum(1 for i in range(len(owner)) if owner[i] >= 0 and county[i] >= 0 and vals[i] != rows[county[i]][j])
+    out.append(("FAIL", f"counties.json: {bad} hex values differ from their gemeente's row") if bad else
+               ("PASS", f"counties.json: {ng} gemeenten, columns match, every hex shows its gemeente's value"))
+    nulls = ", ".join(f"{lid} {sum(r[cols.index(lid)] is None for r in rows)}" for lid in GEMEENTE_IDS)
+    out.append(("NOTE", f"counties.json null gemeenten of {ng}: {nulls}"))
+    zero_cells = sum(1 for r in rows if r[4] == 0)
+    out.append(("NOTE", f"counties.json: {zero_cells} gemeenten own no hex (their values are in the table only)"))
     return out

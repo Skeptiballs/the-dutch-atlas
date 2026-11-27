@@ -1,70 +1,59 @@
-"""Population growth from the Census population estimates (PEP), one consistent series.
+"""Population growth 1 January 2021 -> 1 January 2026, and when it must be left out (helper, no build()).
 
-Helper module (no build()): used by cities.py and states.py.
+growth = population(1 Jan 2026) / population(1 Jan 2021) - 1, a fraction (0.05 = +5%), from CBS table 70072ned.
 
-growth = population(end) / population(BASELINE_YEAR) - 1, over growth_years = [BASELINE_YEAR, end],
-where `end` is the ACS year the panels show (nation.json "year"). Both numbers come from the same
-PEP vintage, which estimates every year on the current (July 2023) metro delineations. So, unlike a
-comparison of two ACS releases, there is no border change between the two years (Chicago losing
-Kenosha County, Connecticut's planning regions, renamed areas such as Kiryas Joel-Poughkeepsie-
-Newburgh) and no mix of estimate vintages: every area is compared like for like.
+It is only a like-for-like growth if the area did not change. Growth is therefore **None** (never a guess) when:
 
-A CBSA's growth is still null (never a guess) when:
-
-* it is not in the PEP metro file;
-* the PEP file's member counties differ from the OMB delineation the rest of the map uses (a guard
-  for a future delineation update arriving in one file before the other);
-* |growth| > MAX_GROWTH (a cap kept as a last sanity check; no US metro gained or lost a quarter of
-  its people in four years).
+* CBS's own note on the gemeente (table 86247NED, "Gemeentelijke herindeling per ..." or "Ontstaan per ...") gives a date after
+  1 January 2021 and up to 1 January 2026: a merger or border change inside the window (Purmerend took in Beemster, Land van
+  Cuijk was formed, Amsterdam took in Weesp ...);
+* the 2021 or the 2026 population is not published, which is the case for a gemeente that did not exist in 2021;
+* the population series is not continuous, which also catches a border change the note does not mention. Two tests per year: the
+  population on 1 January of the next year must equal the population on 31 December (a border change on 1 January breaks that),
+  and the population on 1 January plus the change during the year must equal the population on 31 December (a change during
+  the year breaks that). 2025 has no 31 December figure yet, so the last step is covered by CBS's note only.
 """
 
 from __future__ import annotations
 
-MAX_GROWTH = 0.25
-BASELINE_YEAR = 2021  # a ~4-year span ending at the ACS year shown in panels
+BASE_YEAR = 2021
+END_YEAR = 2026
+WINDOW = [BASE_YEAR, END_YEAR]
+CHANGES_AFTER = f"{BASE_YEAR}-01-01"  # a change on 1 Jan 2021 is already in the 2021 population
+CHANGES_UNTIL = f"{END_YEAR}-01-01"
 
 
-def rate(latest: float | None, earlier: float | None) -> float | None:
-    """latest / earlier - 1, rounded; None if either is missing or |rate| > MAX_GROWTH."""
-    if not latest or not earlier:
-        return None
-    g = latest / earlier - 1
-    return round(g, 4) if abs(g) <= MAX_GROWTH else None
+def border_change(events) -> str | None:
+    """The first ISO date in `events` inside the window (after 1 Jan 2021, up to 1 Jan 2026), else None."""
+    return next((d for d in sorted(events or []) if CHANGES_AFTER < d <= CHANGES_UNTIL), None)
 
 
-class Growth:
-    """Growth rates from the processed pep_population interim, for the window ending at `end_year`."""
+def continuity_break(rec: dict) -> str | None:
+    """A reason when the series of one region (rec[year] = {population, dec31, change}) is not continuous 2021 -> 2025, else None."""
+    for y in range(BASE_YEAR, END_YEAR - 1):  # the steps whose 31 December figure exists (2021 to 2024)
+        a, b = rec.get(str(y)), rec.get(str(y + 1))
+        if not a or not b:
+            continue
+        if a.get("dec31") is not None and b.get("population") is not None and a["dec31"] != b["population"]:
+            return f"population on 31 Dec {y} differs from 1 Jan {y + 1}"
+        if None not in (a.get("population"), a.get("change"), a.get("dec31")) and a["population"] + a["change"] != a["dec31"]:
+            return f"population change in {y} does not add up (border change during the year)"
+    return None
 
-    def __init__(self, pep: dict | None, end_year: int):
-        self.pep = pep
-        years = pep["years"] if pep else []
-        end = end_year if end_year in years else (max(years) if years else None)
-        if pep and end != end_year:
-            print(f"    PEP vintage {pep['year']} has no {end_year} estimate: growth ends in {end} "
-                  f"(check will flag this; fetch a newer pep_population)")
-        ok = pep is not None and end is not None and BASELINE_YEAR in years and end > BASELINE_YEAR
-        self.years = [BASELINE_YEAR, end] if ok else None
-        self._i = (years.index(BASELINE_YEAR), years.index(end)) if ok else None
 
-    def _window(self, pops: list | None) -> float | None:
-        if not pops or not self._i:
-            return None
-        return rate(pops[self._i[1]], pops[self._i[0]])
-
-    def nation(self) -> float | None:
-        return self._window(self.pep["nation"]) if self.pep else None
-
-    def state(self, fips: str) -> float | None:
-        return self._window(self.pep["states"].get(fips)) if self.pep else None
-
-    def cbsa(self, code: str, members: list[str] | None) -> tuple[float | None, str | None]:
-        """(growth or None, reason when None). `members` are the delineation's county FIPS."""
-        if not self.years:
-            return None, "no population estimates"
-        rec = self.pep["cbsa"].get(code)
-        if not rec or not rec.get("pop"):
-            return None, "not in population estimates"
-        if members is not None and set(members) != set(rec["counties"]):
-            return None, "estimates use a different county list"
-        g = self._window(rec["pop"])
-        return (g, None) if g is not None else (None, f"|growth| > {MAX_GROWTH:.0%}")
+def growth(rec: dict | None, events=()) -> tuple[float | None, str | None]:
+    """(growth, reason). `reason` says why growth is None (None when it is a number)."""
+    when = border_change(events)
+    if when:
+        return None, f"borders changed {when}"
+    rec = rec or {}
+    start = (rec.get(str(BASE_YEAR)) or {}).get("population")
+    end = (rec.get(str(END_YEAR)) or {}).get("population")
+    if start is None:
+        return None, f"no population for 1 Jan {BASE_YEAR} (the area did not exist then)"
+    if end is None or not start:
+        return None, f"no population for 1 Jan {END_YEAR}"
+    why = continuity_break(rec)
+    if why:
+        return None, why
+    return round(end / start - 1, 4), None

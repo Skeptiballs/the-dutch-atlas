@@ -2,7 +2,7 @@
 // Works with world.json v2 (water / relief / cover / pct / tables) and falls back to v1 (`terrain` codes).
 import { makeGrid, hash01 } from "./hex.js";
 import { V1_TERRAIN, resolveTables, elevColor, OCEAN_DEEP } from "./terrain.js";
-import { css, mix, shade, desaturate, rampColor, parseHex, STATE_PALETTE } from "./color.js";
+import { css, mix, shade, desaturate, parseHex, STATE_PALETTE } from "./color.js";
 
 export const WATER = -1;
 export const FOREIGN = -2;
@@ -163,10 +163,34 @@ export function terrainColors(w) {
   return rgb;
 }
 
-const NO_DATA = parseHex("#55534d");
-const DIM_RGB = [36, 42, 52];
+// A hex without a value is blank paper under a hatch on the map (render/art/base.js); this is its flat colour for the
+// minimap and the share image.
+export const NO_DATA_CSS = "#e4d9bc";
+const NO_DATA = parseHex(NO_DATA_CSS);
+// Out of the brushed band: the paper, a little darker, so the chosen range stands out like ink on a blank sheet.
+const DIM_RGB = [222, 211, 182];
 
+// Value stops (lenses.json `stops`, one value per ramp colour, ascending; e.g. Height, diverging at 0 m NAP): the
+// colours sit evenly along the ramp and a value is placed piecewise-linearly between the two stops around it. Null
+// when the lens has none (its ramp then spreads evenly over `domain`).
+function valueStops(lens) {
+  const s = lens.stops;
+  if (!Array.isArray(s) || s.length < 2 || s.length !== (lens.ramp || []).length) return null;
+  for (let k = 1; k < s.length; k++) if (!(s[k] > s[k - 1])) return null;
+  return s;
+}
+
+/** Position (0..1 along the ramp) of a value: by its value stops, log or linear over the domain. */
 export function lensScale(lens) {
+  const s = valueStops(lens);
+  if (s) {
+    const n = s.length - 1;
+    return (v) => {
+      let k = 0;
+      while (k < n - 1 && v > s[k + 1]) k++;
+      return (k + (v - s[k]) / (s[k + 1] - s[k])) / n; // beyond the ends it runs on along the end segment
+    };
+  }
   const [d0, d1] = lens.domain;
   if (lens.scale === "log") {
     const l0 = Math.log(d0), l1 = Math.log(d1);
@@ -175,16 +199,54 @@ export function lensScale(lens) {
   return (v) => (v - d0) / (d1 - d0);
 }
 
+/** The value at position t (0..1) along the ramp: the inverse of lensScale(). */
+export function lensValueAt(lens, t) {
+  const s = valueStops(lens);
+  if (s) {
+    const n = s.length - 1, f = Math.max(0, Math.min(1, t)) * n, k = Math.min(n - 1, Math.floor(f));
+    return s[k] + (f - k) * (s[k + 1] - s[k]);
+  }
+  const [d0, d1] = lens.domain;
+  if (lens.scale === "log") return Math.exp(Math.log(d0) + t * (Math.log(d1) - Math.log(d0)));
+  return d0 + t * (d1 - d0);
+}
+
+/** The value of each ramp colour's position, for legend ticks: the value stops, or null. */
+export function lensTickStops(lens) {
+  return valueStops(lens);
+}
+
+/**
+ * The ramp as colour stops, evenly spaced: [{c: "#hex", at: 0..1}]. Shared by the map, the legend, the lens menu,
+ * the province panel and the share image, so they always agree.
+ */
+export function rampStops(lens) {
+  const r = lens.ramp || [];
+  return r.map((c, j) => ({ c, at: r.length > 1 ? j / (r.length - 1) : 0 }));
+}
+
+const stopCache = new WeakMap();
+/** The ramp colour ([r, g, b]) at position t (0..1). */
+export function lensColorAt(lens, t) {
+  let s = stopCache.get(lens);
+  if (!s || s.ramp !== lens.ramp) stopCache.set(lens, (s = { ramp: lens.ramp, st: (lens.ramp || []).map(parseHex) }));
+  const st = s.st;
+  if (st.length < 2) return st[0] || NO_DATA;
+  const f = Math.min(1, Math.max(0, t)) * (st.length - 1), k = Math.min(st.length - 2, Math.floor(f));
+  return mix(st[k], st[k + 1], f - k);
+}
+
 // Sets w.rgb / w.colors for the terrain view (lens = null) or a lens. `band` = [t0, t1] in normalised lens
-// units (0..1 along the ramp): cells whose value falls outside it are dimmed, and w.dim[i] is set.
+// units (0..1 along the ramp): cells whose value falls outside it are dimmed, and w.dim[i] is set. Dutch hexes
+// without a value get NO_DATA and w.noData[i] = 1 (the map hatches them).
 export function applyLens(w, lens, band = null) {
   const n = w.grid.size;
   const rgb = new Array(n);
   const dim = new Uint8Array(n);
+  const noData = new Uint8Array(n);
   if (!lens) {
     for (let i = 0; i < n; i++) rgb[i] = w.terrainColors[i];
   } else {
-    const stops = lens.ramp.map(parseHex);
     const t = lensScale(lens);
     const { owner } = w.raw;
     for (let i = 0; i < n; i++) {
@@ -193,19 +255,21 @@ export function applyLens(w, lens, band = null) {
         rgb[i] = w.water[i] ? base : shade(desaturate(base, 0.7), -0.2);
         continue;
       }
-      const v = lens.values[i];
-      const tv = v == null ? null : t(v);
-      let c = tv == null ? NO_DATA : rampColor(stops, tv);
+      const v = lens.values?.[i];
+      const tv = v == null || !Number.isFinite(v) ? null : t(v);
+      if (tv == null) noData[i] = 1;
+      let c = tv == null ? NO_DATA : lensColorAt(lens, tv);
       if (band && (tv == null || tv < band[0] || tv > band[1])) {
-        // Out of band: mostly grey, pushed toward a cool slate so it recedes like fog rather than turning muddy.
-        c = mix(desaturate(c, 0.92), DIM_RGB, 0.66);
+        c = mix(desaturate(c, 0.85), DIM_RGB, 0.8);
         dim[i] = 1;
       }
-      rgb[i] = shade(c, w.shadeK[i] * 0.6);
+      // Flat colour per hex (no relief shading): a gemeente reads as one patch.
+      rgb[i] = c;
     }
   }
   w.rgb = rgb;
   w.dim = band ? dim : null;
+  w.noData = lens ? noData : null;
   w.colors = rgb.map((c) => css(c));
 }
 
@@ -383,7 +447,8 @@ function prepareResources(res) {
   const norm = new Map();
   const byCell = new Map();
   for (const it of res.items) {
-    if (it.cell == null || it.cell < 0 || !typeById.has(it.type)) continue;
+    // offshore wind parks are drawn as parks (outlines and turbines, ext/layers), not as a badge on one sea hex
+    if (it.cell == null || it.cell < 0 || !typeById.has(it.type) || it.type === "wind_offshore") continue;
     const t = typeById.get(it.type);
     norm.set(it, t.max > 0 && Number.isFinite(it.value) ? Math.max(0, it.value / t.max) : 0);
     if (!byCell.has(it.cell)) byCell.set(it.cell, []);
@@ -391,25 +456,26 @@ function prepareResources(res) {
   }
   const key = (it) => typeById.get(it.type);
   for (const list of byCell.values()) {
-    list.sort((a, b) => key(a).cat - key(b).cat || norm.get(b) - norm.get(a) || key(a).rank - key(b).rank);
+    const shut = (it) => (it.status === "closed" ? 1 : 0); // a closed site after the working ones
+    list.sort((a, b) => key(a).cat - key(b).cat || shut(a) - shut(b) || norm.get(b) - norm.get(a) || key(a).rank - key(b).rank);
   }
   return { types: res.types, typeById, byCell, norm, count: res.items.length };
 }
 
 // --- state outlines (selection highlight) ----------------------------------------------------------------------
 
-/** Resolve a state reference (index, abbr, fips, or {abbr|fips|index}) to its index in world.states, or -1. */
+/** Resolve a state reference (index, abbr, CBS code, fips, or {abbr|code|index}) to its index in world.states, or -1. */
 export function stateIndex(w, ref) {
   if (ref == null) return -1;
   const states = w.raw.states;
   if (typeof ref === "number") return ref >= 0 && ref < states.length ? ref : -1;
   if (typeof ref === "object") {
     if (Number.isInteger(ref.index)) return stateIndex(w, ref.index);
-    ref = ref.abbr ?? ref.fips ?? null;
+    ref = ref.abbr ?? ref.code ?? ref.fips ?? null;
     if (ref == null) return -1;
   }
   const s = String(ref);
-  return states.findIndex((st) => st.abbr === s || st.fips === s);
+  return states.findIndex((st) => st.abbr === s || st.code === s || st.fips === s);
 }
 
 /** Closed outline loops of a state as flat [x0, y0, x1, y1, ...] arrays (km), plus a Path2D of them. Cached. */

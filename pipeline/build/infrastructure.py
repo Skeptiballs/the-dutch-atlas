@@ -1,450 +1,261 @@
-"""Tile improvements: Interstates, major highways and railroads rasterised onto hex links, plus ports and airports.
+"""infrastructure.json: rail, stations, sea ports, airports of the Netherlands at hex scale (motorways were dropped: the NWB download was too slow).
 
-Lines are never shipped as polylines. Each Natural Earth 1:10m line is sampled every SAMPLE_KM along its length,
-each sample is mapped to its hex, repeats in a row are dropped, a cell whose neighbours on the line already touch is
-dropped (the line only clipped its corner; this keeps a road along a row boundary from zigzagging), and every step between two cells becomes a link
-between neighbouring cells (a step that skips cells is filled with a hex line walk). The browser draws a link as a
-road or rail segment from hex centre to hex centre.
-
-Filtering keeps the map readable: all Interstates; other roads only at scale rank <= MAJOR_MAX_SCALERANK, or
-expressways Natural Earth types as a "Major Highway" or "Beltway"; rail at scale rank <= RAIL_MAX_SCALERANK
-(tier 0 "main line" at <= RAIL_MAIN_SCALERANK). A major-highway link that already carries an Interstate is dropped.
-Rail samples inside Canada or Mexico are dropped (the rail layer has no country field).
-
-Ports: the USACE principal ports (port-area centroid). Airports: every primary airport (FAA hub class L/M/S/N)
-plus every airport in FAA's all-cargo table. A site's `cell` is the US land cell at its point, or the nearest one
-up to SITE_RINGS hexes away (port areas on rivers and bays); x/y stay the true position.
+Rail (ProRail via PDOK) is a polyline layer in map km, generalised to hex scale (Douglas-Peucker at 1.25 km) and rounded
+to 0.1 km; they are not rasterised onto hex links. Stations carry workday boardings for 2024 (NS data via Provincie Zuid-Holland). The sea ports
+are the four port areas CBS publishes (85598NED), ranked by tonnes; the airports are the five national airports (CBS 37478hvv). Ports and
+airports are positioned from Kadaster Top10NL (`haven` and `vliegveld, luchthaven` areas). See docs/DATA_CONTRACTS.md for the exact shape.
 """
 
 from __future__ import annotations
 
 import json
-import math
-from collections import Counter, defaultdict
+import re
+from collections import defaultdict
 from pathlib import Path
 
-from ..core.geo import MapProjection, Shape, ShapeIndex
-from ..core.hexgrid import HexGrid
-from ..core.paths import WEB_DATA
-from ..core.store import load_interim, load_interim_payload, write_web
+from ..core.fetch import read_manifest
+from ..core.geo import multipolygon_centroid, ring_area, ring_contains, wgs84_to_rd
+from ..core.store import load_interim, write_web
+from . import linework as L
+from . import railnet
+from . import sites as S
 
-REQUIRES = ["_world", "natural_earth_roads", "natural_earth", "usace_ports", "faa_airports", "census_boundaries",
-            "cbsa_delineation", "cities.json"]
+REQUIRES = ["_world", "cbs_gebieden", "prorail_spoor", "zh_instappers", "cbs_zeevaart", "cbs_luchtvaart", "top10nl_havens_luchthavens",
+            "cities.json"]
 PRODUCES = ["infrastructure.json"]
 
-SAMPLE_KM = 4.0
-MAJOR_MAX_SCALERANK = 6
-MAJOR_TYPES = {"Major Highway", "Beltway"}
-RAIL_MAX_SCALERANK = 7
-RAIL_MAIN_SCALERANK = 5
-SITE_RINGS = 2
-ROAD_CLASSES = [{"id": "interstate", "name": "Interstate"}, {"id": "major", "name": "Major highway"}]
-RAIL_TIERS = [{"id": "main", "name": "Main line"}, {"id": "secondary", "name": "Secondary line"}]
-HUBS = {"L": "Large hub", "M": "Medium hub", "S": "Small hub", "N": "Nonhub primary"}
+TOL_M = 1250.0  # generalisation tolerance of rail (about a quarter of a hex)
+STATION_MATCH_M = 800.0  # a Zuid-Holland row with no name match is matched to the nearest unmatched ProRail station within this
 
+RAIL_CLASSES = [{"id": "main", "name": "Main line"}, {"id": "regional", "name": "Regional line"}, {"id": "freight", "name": "Freight line"}]
 RULES = {
-    "roads": "Natural Earth 1:10m roads in the US, sampled every 4 km and snapped to hex-centre links. Class 0: every "
-             "Interstate. Class 1: other roads at Natural Earth scale rank "
-             f"{MAJOR_MAX_SCALERANK} or less (its most prominent US and state highways) plus every expressway Natural "
-             "Earth marks as a major highway or beltway, where no Interstate already joins the same two hexes.",
-    "rail": "Natural Earth 1:10m railroads at scale rank 7 or less, sampled every 4 km and snapped to hex-centre links; "
-            f"tier 0 (main line) is scale rank {RAIL_MAIN_SCALERANK} or less. Lines in Canada and Mexico are clipped. "
-            "Natural Earth holds about half of the real US rail network and carries no owner or traffic data.",
-    "ports": "The USACE principal ports by total tonnage (short tons). Each is a port statistical area, placed at the "
-             "area's centroid, so long river ports are approximate.",
-    "airports": "Every primary airport (FAA hub class large, medium, small or nonhub: 10,000+ boardings a year) and "
-                "every airport in FAA's all-cargo table, placed by FAA location id with the NASR airport master.",
+    "rail": ("Passenger rail network of ProRail (route sections merged into continuous lines, parallel tracks already one line), generalised to "
+             "1.25 km. Class main = the intercity corridors (a hand-picked list of ProRail route numbers, approximate), regional = every other "
+             "passenger line, freight = freight-only lines (Betuweroute, Havenspoorlijn and a few branches). Left out: foreign sections, heritage "
+             "and museum lines, yards, depots and industrial sidings."),
+    "stations": ("ProRail stations on a retained line, not event-only, museum or foreign. Boardings = average workday boardings plus alightings in 2024 "
+                 "(NS via Provincie Zuid-Holland); null when the dataset has no 2024 figure for the station, never an estimate. busiest = the station "
+                 "with the most boardings among those inside the gemeente of one of the 40 cities (cities.json)."),
+    "ports": ("The four sea port areas CBS publishes (85598NED: Rotterdam, Amsterdam, Zeeland (North Sea Port, Dutch side), Groningen Seaports), ranked by "
+              "gross tonnes handled in 2025; CBS's residual 'other ports / unknown' is not a port and is left out. Position = the centre of the largest "
+              "Top10NL harbour area (`haven`) of the port area, so approximate for ports that are many basins."),
+    "airports": ("The five Dutch airports of national importance (CBS 37478hvv) with total passengers and freight in 2025. Position = the centre of the "
+                 "Top10NL airfield area (`vliegveld, luchthaven`)."),
 }
 
 
-# ------------------------------------------------------------------ hex helpers
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
-def _axial(grid: HexGrid, cell: int) -> tuple[int, int]:
-    col, row = grid.col_row(cell)
-    return col - (row - (row & 1)) // 2, row
+def _area(polygons) -> float:
+    return sum(abs(ring_area(p[0])) - sum(abs(ring_area(h)) for h in p[1:]) for p in polygons)
 
 
-def _from_axial(grid: HexGrid, q: int, r: int) -> int:
-    col = q + (r - (r & 1)) // 2
-    if 0 <= col < grid.cols and 0 <= r < grid.rows:
-        return grid.index(col, r)
-    return -1
+def area_position(polygons: list) -> tuple[float, float]:
+    """(x, y) of the area centroid of a multipolygon in [polygon -> rings] form (the first ring of a polygon is its outer ring)."""
+    c = multipolygon_centroid([[[tuple(p) for p in ring] for ring in poly] for poly in polygons])
+    if c:
+        return c[0], c[1]
+    ring = polygons[0][0]
+    return sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring)
 
 
-def hex_distance(grid: HexGrid, a: int, b: int) -> int:
-    (q1, r1), (q2, r2) = _axial(grid, a), _axial(grid, b)
-    return (abs(q1 - q2) + abs(r1 - r2) + abs((q1 + r1) - (q2 + r2))) // 2
+def largest_area(areas: list[dict], kind: str) -> dict | None:
+    """The biggest area of `type == kind` (named areas first: an unnamed fragment only if nothing is named)."""
+    cand = [a for a in areas if a["type"] == kind]
+    named = [a for a in cand if a["name"]]
+    return max(named or cand, key=lambda a: _area(a["polygons"]), default=None)
 
 
-def hex_walk(grid: HexGrid, a: int, b: int) -> list[int]:
-    """Cells on the hex line from a to b, both included (cube lerp with a tiny nudge to break ties)."""
-    n = hex_distance(grid, a, b)
-    if n <= 1:
-        return [a, b] if a != b else [a]
-    (q1, r1), (q2, r2) = _axial(grid, a), _axial(grid, b)
-    out = []
-    for i in range(n + 1):
-        t = i / n
-        x = q1 + (q2 - q1) * t + 1e-6
-        z = r1 + (r2 - r1) * t + 1e-6
-        y = -x - z
-        rx, ry, rz = round(x), round(y), round(z)
-        dx, dy, dz = abs(rx - x), abs(ry - y), abs(rz - z)
-        if dx > dy and dx > dz:
-            rx = -ry - rz
-        elif dy <= dz:
-            rz = -rx - ry
-        c = _from_axial(grid, rx, rz)
-        if c >= 0 and (not out or out[-1] != c):
-            out.append(c)
-    return out
+def match_boardings(stations: list[dict], rows: list[dict]) -> tuple[dict, list]:
+    """Station name -> 2024 boardings (None when the row has no figure). A Zuid-Holland row matches the ProRail station with the same normalised
+    name, else the nearest unmatched one within 800 m (logged). Returns (figures by station name, [(row name, station name, metres)])."""
+    by_name = {railnet.norm(s["name"]): s for s in stations}
+    fig, log, used = {}, [], set()
+    for r in rows:
+        s = by_name.get(railnet.norm(r["station"]))
+        if s is None:
+            q = wgs84_to_rd(r["lon"], r["lat"])
+            cand = sorted(((L.dist(q, t["xy"]), t) for t in stations if t["name"] not in used and t["name"] not in fig), key=lambda c: c[0])
+            if cand and cand[0][0] < STATION_MATCH_M:
+                s = cand[0][1]
+                log.append((r["station"], s["name"], round(cand[0][0])))
+        if s is not None and r["boardings_2024"] is not None:
+            fig[s["name"]] = int(r["boardings_2024"])
+            used.add(s["name"])
+    return fig, log
 
 
-def sample_cells(grid: HexGrid, pts: list[tuple[float, float]], keep=None) -> list[list[int]]:
-    """Runs of distinct consecutive cells along a projected line, sampled every SAMPLE_KM. `keep(x, y)` False
-    breaks the run (the sample is dropped)."""
-    runs, run = [], []
-
-    def add(x, y):
-        nonlocal run
-        if keep is not None and not keep(x, y):
-            if len(run) > 1:
-                runs.append(run)
-            run = []
-            return
-        c = grid.cell_at(x, y)
-        if c < 0:
-            return
-        if not run or run[-1] != c:
-            run.append(c)
-
-    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-        steps = max(1, math.ceil(math.hypot(x1 - x0, y1 - y0) / SAMPLE_KM))
-        for i in range(steps):
-            t = i / steps
-            add(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
-    if pts:
-        add(*pts[-1])
-    if len(run) > 1:
-        runs.append(run)
-    return runs
-
-
-def straighten(grid: HexGrid, run: list[int]) -> list[int]:
-    """Drop detour cells: where the cells before and after a cell are neighbours themselves, the line only clipped
-    that cell's corner. Without this, a road running along a row boundary zigzags between two rows."""
-    out = []
-    for c in run:
-        while len(out) >= 2 and c in grid.neighbours(out[-2]):
-            out.pop()
-        if not out or out[-1] != c:
-            out.append(c)
-    return out
-
-
-def links_of(grid: HexGrid, run: list[int]) -> list[tuple[int, int]]:
-    out = []
-    run = straighten(grid, [c for path in ([run[0]], *(hex_walk(grid, a, b)[1:] for a, b in zip(run, run[1:])))
-                            for c in path])
-    for a, b in zip(run, run[1:]):
-        path = hex_walk(grid, a, b)
-        for u, v in zip(path, path[1:]):
-            if u != v:
-                out.append((u, v) if u < v else (v, u))
-    return out
-
-
-# ------------------------------------------------------------------ roads and rail
-
-
-def _route_name(level: str | None, name: str | None) -> str | None:
-    if not name:
-        return None
-    name = name.strip()
-    if level == "Interstate":
-        return name if name.upper().startswith("I") else f"I-{name}"
-    if level == "Federal":
-        return name if name.upper().startswith("US") else f"US {name}"
-    return name
-
-
-def _route_key(name: str) -> tuple:
-    digits = "".join(ch for ch in name if ch.isdigit())
-    return (len(digits) or 9, int(digits) if digits else 999, name)
-
-
-def build_roads(grid, proj, owner, ne):
-    cls_of = defaultdict(lambda: 9)
-    names = defaultdict(Counter)
-    for f in ne["roads"]:
-        inter = f["level"] == "Interstate"
-        sr = f["scalerank"] if f["scalerank"] is not None else 99
-        major = sr <= MAJOR_MAX_SCALERANK or (f["expressway"] and f["type"] in MAJOR_TYPES)
-        if not (inter or major):
+def busiest_per_city(stations: list[dict], gemeenten: dict, city_ids: list[str]) -> tuple[dict, dict]:
+    """(station name -> city id for every station inside a city's gemeente, city id -> busiest station name)."""
+    inside, best = {}, {}
+    for cid in city_ids:
+        g = gemeenten.get(cid)
+        if not g:
             continue
-        cls = 0 if inter else 1
-        name = _route_name(f["level"], f["name"])
-        for line in f["lines"]:
-            pts = [proj(lon, lat) for lon, lat in line]
-            for run in sample_cells(grid, pts):
-                for a, b in links_of(grid, run):
-                    if owner[a] < 0 and owner[b] < 0:
-                        continue
-                    if owner[a] == -2 or owner[b] == -2:
-                        continue  # into Canada or Mexico
-                    if cls < cls_of[(a, b)]:
-                        cls_of[(a, b)] = cls
-                        names[(a, b)].clear()
-                    if cls == cls_of[(a, b)] and name:
-                        names[(a, b)][name] += 1
-    roads = []
-    for (a, b), cls in sorted(cls_of.items()):
-        nm = min(names[(a, b)], key=_route_key) if names[(a, b)] else None
-        roads.append([a, b, cls, nm])
-    return roads
+        rings = [[tuple(p) for p in r] for r in g["rings"]]
+        for s in stations:
+            x, y = s["xy"]
+            if any(ring_contains(r, x, y) for r in rings):  # rings are for the even-odd rule; an island ring in a hole is rare here
+                inside[s["name"]] = cid
+        mine = [s for s in stations if inside.get(s["name"]) == cid and s.get("boardings") is not None]
+        if mine:
+            best[cid] = max(mine, key=lambda s: (s["boardings"], s["name"]))["name"]
+    return inside, best
 
 
-def build_rail(grid, proj, owner, ne, foreign_idx):
-    tier_of = {}
+def _site(P: S.Placer, x, y, *, land: bool) -> dict:
+    cell = P.site(x, y, land=land)
+    return {"x": x, "y": y, "cell": cell if cell >= 0 else None}
 
-    def keep(x, y):
-        return foreign_idx.locate(x, y) < 0
 
-    for f in ne["rail"]:
-        sr = f["scalerank"] if f["scalerank"] is not None else 99
-        if sr > RAIL_MAX_SCALERANK:
+def build_doc(P: S.Placer, city_ids: list[str], retrieved: str) -> dict:
+    spoor = load_interim("prorail_spoor")
+    proj = lambda lo, la: wgs84_to_rd(lo, la)  # noqa: E731
+    kept_st, st_skipped = railnet.select_stations(spoor["stations"])
+    net = railnet.build_rail(spoor["lines"], kept_st, simplify_tol=TOL_M, project=proj)
+    rail = [{"class": l["class"], "pts": L.flat([P.km_rd(*q) for q in l["pts"]], 1)} for l in net["lines"]]
+    stations = net["stations"]
+    zh = load_interim("zh_instappers")
+    fig, match_log = match_boardings(stations, zh["stations"])
+    for s in stations:
+        s["boardings"] = fig.get(s["name"])
+    gem = {g["code"]: g for g in load_interim("cbs_gebieden")["gemeenten"]}
+    inside, best = busiest_per_city(stations, gem, city_ids)
+    st_out = []
+    for s in sorted(stations, key=lambda s: s["name"]):
+        x, y = P.km_rd(*s["xy"])
+        site = _site(P, x, y, land=True)
+        st_out.append({"id": _slug(s["abbr"] or s["name"]), "name": s["name"], "abbr": s["abbr"], **site, "boardings": s["boardings"],
+                       "city": inside.get(s["name"]), "busiest": best.get(inside.get(s["name"])) == s["name"]})
+    # sea ports and airports
+    t10 = load_interim("top10nl_havens_luchthavens")["areas"]
+    zv, lv = load_interim("cbs_zeevaart"), load_interim("cbs_luchtvaart")
+    ports = []
+    for code, rec in sorted(zv["ports"].items(), key=lambda kv: -(kv[1]["tonnes_k"] or 0)):
+        key = next((k for k, v in t10.items() if v["cbs_code"] == code), None)
+        area = largest_area(t10[key]["areas"], "haven") if key else None
+        if area is None:
             continue
-        tier = 0 if sr <= RAIL_MAIN_SCALERANK else 1
-        for line in f["lines"]:
-            pts = [proj(lon, lat) for lon, lat in line]
-            for run in sample_cells(grid, pts, keep):
-                for a, b in links_of(grid, run):
-                    if owner[a] == -2 or owner[b] == -2 or (owner[a] < 0 and owner[b] < 0):
-                        continue
-                    tier_of[(a, b)] = min(tier, tier_of.get((a, b), 9))
-    return [[a, b, t] for (a, b), t in sorted(tier_of.items())]
-
-
-# ------------------------------------------------------------------ sites
-
-
-class Locator:
-    def __init__(self, world, grid, proj):
-        self.grid, self.proj, self.world = grid, proj, world
-        self.owner, self.county, self.geoids = world["owner"], world["county"], world["counties"]
-        bounds = load_interim("census_boundaries")["states"]
-        abbr_of = {s["fips"]: s["abbr"] for s in bounds}
-        self.abbrs = [abbr_of.get(f) for f in world["states"]]
-        city_ids = {c["id"] for c in json.loads((WEB_DATA / "cities.json").read_text())}
-        self.cbsa_of = {g: code for code, geoids in load_interim("cbsa_delineation")["counties"].items()
-                        if code in city_ids for g in geoids}
-
-    def land_cell(self, x, y, rings=SITE_RINGS) -> int:
-        grid, owner = self.grid, self.owner
-        cell = grid.cell_at(x, y)
-        if cell < 0:
-            return -1
-        if owner[cell] >= 0:
-            return cell
-        seen, frontier = {cell}, [cell]
-        for _ in range(rings):
-            ring = [n for c in frontier for n in grid.neighbours(c) if n not in seen]
-            ring = list(dict.fromkeys(ring))
-            seen.update(ring)
-            land = [n for n in ring if owner[n] >= 0]
-            if land:
-                return min(land, key=lambda n: math.dist(grid.center(*grid.col_row(n)), (x, y)))
-            frontier = ring
-        return -1
-
-    def place(self, lon, lat) -> dict | None:
-        if lon is None or lat is None:
-            return None
-        x, y = self.proj(lon, lat)
-        cell = self.land_cell(x, y)
-        if cell < 0:
-            return None
-        ci = self.county[cell]
-        geoid = self.geoids[ci] if ci >= 0 else None
-        return {"x": round(x, 1), "y": round(y, 1), "cell": cell, "county": geoid,
-                "cbsa": self.cbsa_of.get(geoid) if geoid else None, "state": self.abbrs[self.owner[cell]]}
-
-
-def build_ports(loc: Locator, usace: dict) -> list[dict]:
-    out = []
-    for p in usace["ports"]:
-        at = loc.place(p["lon"], p["lat"])
-        if at is None:
-            continue  # Alaska, Hawaii, Puerto Rico, Guam ...
-        out.append({"id": p["id"], "name": p["name"], "type": p["type"], "rank": p["rank"], "tons": p["tons"],
-                    "domestic": p["domestic"], "foreign": p["foreign"], "imports": p["imports"],
-                    "exports": p["exports"], "year": usace["year"], **at})
-    return out
-
-
-def build_airports(loc: Locator, faa: dict) -> list[dict]:
-    out = []
-    for a in faa["airports"]:
-        if a["hub"] is None and a["cargo_lbs"] is None:
+        x, y = P.km_rd(*area_position(area["polygons"]))
+        ports.append({"id": code, "name": rec["name"], "type": "sea", "rank": 0, "tonnes_k": rec["tonnes_k"], "year": zv["year"],
+                      **_site(P, x, y, land=False), "position": f"Top10NL harbour area {area['name'] or '(unnamed)'}"})
+    for i, p in enumerate(ports, 1):
+        p["rank"] = i
+    airports = []
+    for code, rec in sorted(lv["airports"].items(), key=lambda kv: -(kv[1]["passengers"] or 0)):
+        key = next((k for k, v in t10.items() if v["cbs_code"] == code), None)
+        area = largest_area(t10[key]["areas"], "vliegveld, luchthaven") if key else None
+        if area is None:
             continue
-        at = loc.place(a["lon"], a["lat"])
-        if at is None:
-            continue
-        out.append({"id": a["id"], "name": a["name"], "city": a["city"], "hub": a["hub"],
-                    "enplanements": _int(a["enplanements"]), "enplanements_prev": _int(a["enplanements_prev"]),
-                    "cargo_lbs": _int(a["cargo_lbs"]), "year": faa["year"], **at})
-    out.sort(key=lambda a: -(a["enplanements"] or 0))
-    return out
-
-
-def _int(v):
-    return None if v is None else int(round(v))
-
-
-# ------------------------------------------------------------------ build
+        x, y = P.km_rd(*area_position(area["polygons"]))
+        airports.append({"id": code, "name": rec["name"], "rank": 0, "passengers": rec["passengers"], "freight_tonnes": rec["freight_tonnes"],
+                         "year": lv["year"], **_site(P, x, y, land=True), "position": f"Top10NL airfield {area['name'] or '(unnamed)'}"})
+    for i, a in enumerate(airports, 1):
+        a["rank"] = i
+    P.settle(st_out)
+    P.settle(ports)
+    P.settle(airports)
+    ids = set(city_ids)
+    for group in (st_out, ports, airports):
+        P.locate(group, ids)
+    for s in st_out:  # a station's city is the one whose gemeente polygon holds the station, not its hex's gemeente
+        s["city"] = inside.get(s["name"])
+    return {
+        "version": 3,
+        "vintage": {"rail": "ProRail spoorwegen (PDOK), retrieved " + retrieved, "stations": f"NS workday boardings {zh['year']} (Provincie Zuid-Holland)",
+                    "ports": f"CBS 85598NED, {zv['year']}", "airports": f"CBS 37478hvv, {lv['year']}"},
+        "sources": ["prorail_spoor", "zh_instappers", "cbs_zeevaart", "cbs_luchtvaart", "top10nl_havens_luchthavens"],
+        "rules": RULES, "rail_classes": RAIL_CLASSES,
+        "rail": rail, "stations": st_out, "ports": ports, "airports": airports,
+        "notes": {"stations_left_out": {k: len(v) for k, v in st_skipped.items()}, "rail_log": {k: v for k, v in net["log"].items() if k != "stations_off_line"},
+                  "stations_off_line": net["log"]["stations_off_line"], "boardings_name_matches_by_distance": [list(m) for m in match_log],
+                  "cities_without_station_figure": sorted(set(city_ids) - set(best))},
+    }
 
 
 def build() -> None:
     world = load_interim("_world")
-    grid, proj, owner = HexGrid(**world["grid"]), MapProjection(**world["projection"]), world["owner"]
-    ne = load_interim("natural_earth_roads")
-    foreign = load_interim("natural_earth")["countries"]
-    foreign_idx = ShapeIndex([Shape([[proj(lon, lat) for lon, lat in r] for r in c["rings"]]) for c in foreign],
-                             cell_km=100)
-    roads = build_roads(grid, proj, owner, ne)
-    rail = build_rail(grid, proj, owner, ne, foreign_idx)
-
-    loc = Locator(world, grid, proj)
-    usace = load_interim_payload("usace_ports")
-    faa = load_interim_payload("faa_airports")
-    ports = build_ports(loc, usace["data"])
-    airports = build_airports(loc, faa["data"])
-
-    ne_vintage = load_interim_payload("natural_earth_roads")["vintage"]
-    doc = {
-        "version": 1,
-        "vintage": {"roads": ne_vintage, "rail": ne_vintage, "ports": usace["vintage"], "airports": faa["vintage"]},
-        "sources": ["natural_earth_roads", "usace_ports", "faa_airports"],
-        "rules": RULES,
-        "road_classes": ROAD_CLASSES,
-        "rail_tiers": RAIL_TIERS,
-        "hubs": HUBS,
-        "roads": roads,
-        "rail": rail,
-        "ports": ports,
-        "airports": airports,
-    }
+    P = S.Placer(world)
+    cities = json.loads(Path(__file__).resolve().parents[2].joinpath("web/data/cities.json").read_text(encoding="utf-8"))
+    retrieved = (read_manifest("prorail_spoor").get("trace.json", {}).get("retrieved") or "")[:10]
+    doc = build_doc(P, [c["id"] for c in cities], retrieved)
     write_web("infrastructure.json", doc)
-    road_cells = {c for a, b, *_ in roads for c in (a, b) if owner[c] >= 0}
-    rail_cells = {c for a, b, _ in rail for c in (a, b) if owner[c] >= 0}
-    land = sum(1 for o in owner if o >= 0)
-    n0 = sum(1 for r in roads if r[2] == 0)
-    print(f"    roads: {n0} Interstate + {len(roads) - n0} major links on {len(road_cells)} of {land} land hexes; "
-          f"rail: {len(rail)} links on {len(rail_cells)} hexes; {len(ports)} ports, {len(airports)} airports")
+    km = {}
+    for l in doc["rail"]:
+        km[l["class"]] = km.get(l["class"], 0) + sum(((l["pts"][i + 2] - l["pts"][i]) ** 2 + (l["pts"][i + 3] - l["pts"][i + 1]) ** 2) ** 0.5 for i in range(0, len(l["pts"]) - 2, 2))
+    print(f"    rail {len(doc['rail'])} lines " + ", ".join(f"{k} {v:.0f} km" for k, v in km.items()) + f"; {len(doc['stations'])} stations, "
+          f"{sum(1 for s in doc['stations'] if s['busiest'])} busiest; {len(doc['ports'])} ports, {len(doc['airports'])} airports")
 
 
-# ------------------------------------------------------------------ check
+# ----------------------------------------------------------------------------- check
 
 
-def _neighbours(grid_doc):
-    return HexGrid(grid_doc["radius"], grid_doc["cols"], grid_doc["rows"])
+def _valid_pts(pts) -> bool:
+    return isinstance(pts, list) and len(pts) >= 4 and len(pts) % 2 == 0 and all(isinstance(v, (int, float)) for v in pts)
+
+
+def validate(doc: dict, world: dict | None, cities: list | None) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+
+    def add(level, msg):
+        out.append((level, msg))
+
+    if not doc.get("rail") and not doc.get("stations") and not doc.get("ports"):
+        return [("NOTE", "infrastructure.json is a placeholder: not built yet")]
+    for key in ("rail", "stations", "ports", "airports", "rail_classes", "rules"):
+        if key not in doc:
+            return [("FAIL", f"infrastructure.json: missing key {key}")]
+    classes = {c["id"] for c in doc["rail_classes"]}
+    bad = [i for i, l in enumerate(doc["rail"]) if l.get("class") not in classes or not _valid_pts(l.get("pts"))]
+    add("FAIL" if bad else "PASS", f"{len(doc['rail'])} rail lines, classes valid" if not bad else f"bad rail lines: {bad[:5]}")
+    n_cells = world["grid"]["cols"] * world["grid"]["rows"] if world else None
+    problems = []
+    for group in ("stations", "ports", "airports"):
+        for it in doc[group]:
+            c = it.get("cell")
+            if not isinstance(c, int) or c < 0 or (n_cells and c >= n_cells):
+                problems.append(f"{group}/{it.get('name')}: cell {c}")
+    add("FAIL" if problems else "PASS", "every station, port and airport has a valid cell" if not problems else "; ".join(problems[:5]))
+    ranks = [p["rank"] for p in doc["ports"]]
+    tons = [p["tonnes_k"] for p in doc["ports"]]
+    ok = ranks == list(range(1, len(ranks) + 1)) and tons == sorted(tons, reverse=True)
+    add("PASS" if ok else "FAIL", f"{len(doc['ports'])} ports ranked by tonnes: {', '.join(p['name'] for p in doc['ports'])}")
+    pax = [a["passengers"] for a in doc["airports"]]
+    add("PASS" if len(pax) == 5 and pax == sorted(pax, reverse=True) else "FAIL", f"{len(pax)} airports ranked by passengers")
+    st = doc["stations"]
+    with_fig = sum(1 for s in st if s["boardings"] is not None)
+    add("NOTE", f"{len(st)} stations, {with_fig} with a 2024 figure ({len(st) - with_fig} null)")
+    busy = [s for s in st if s["busiest"]]
+    per_city = defaultdict(int)
+    for s in busy:
+        per_city[s["city"]] += 1
+    dup = [c for c, n in per_city.items() if n > 1]
+    add("FAIL" if dup else "PASS", f"busiest station marked in {len(per_city)} cities, at most one each" if not dup else f"two busiest in {dup}")
+    if cities is not None:
+        unknown = [c for c in per_city if c not in {c_["id"] for c_ in cities}]
+        add("FAIL" if unknown else "PASS", "busiest stations belong to cities.json cities" if not unknown else f"unknown cities {unknown}")
+        missing = len(cities) - len(per_city)
+        add("NOTE" if missing else "PASS", f"{missing} of {len(cities)} cities have no station with a 2024 figure" if missing else "all cities have a busiest station")
+    text = json.dumps([doc["rules"], [s["name"] for s in st], [p["name"] for p in doc["ports"]]])
+    from .resources import FORBIDDEN
+
+    add("FAIL" if FORBIDDEN.search(text) else "PASS", "nothing military in the names or rules" if not FORBIDDEN.search(text) else "military words found")
+    size = len(json.dumps(doc, separators=(",", ":"))) / 1e3
+    add("PASS" if size < 600 else "WARN", f"infrastructure.json is about {size:.0f} kB (target under 600)")
+    return out
 
 
 def check(web_dir: Path) -> list[tuple[str, str]]:
-    path = Path(web_dir) / "infrastructure.json"
+    web = Path(web_dir)
+    path = web / "infrastructure.json"
     if not path.exists():
-        return [("NOTE", "infrastructure.json not built (optional; run: build infrastructure --deps)")]
-    out = []
-    doc = json.loads(path.read_text())
-    for k in ("version", "vintage", "sources", "road_classes", "roads", "rail", "ports", "airports"):
-        if k not in doc:
-            out.append(("FAIL", f"infrastructure.json lacks '{k}'"))
-    if any(lv == "FAIL" for lv, _ in out):
-        return out
-    if doc["version"] != 1:
-        out.append(("FAIL", f"infrastructure.json version {doc['version']!r} (expected 1)"))
-    wpath = Path(web_dir) / "world.json"
-    world = json.loads(wpath.read_text()) if wpath.exists() else None
-    if not world or "grid" not in world:
-        return out + [("NOTE", "infrastructure.json: world.json unavailable, cell checks skipped")]
-    grid = _neighbours(world["grid"])
-    owner = world.get("owner") or []
-    n = grid.size
-    county_ids = {c["geoid"] for c in world.get("counties", [])}
-    cpath = Path(web_dir) / "cities.json"
-    city_ids = {c["id"] for c in json.loads(cpath.read_text())} if cpath.exists() else None
-    spath = Path(web_dir) / "sources.json"
-    if spath.exists():
-        src = json.loads(spath.read_text())
-        ids = {s["id"] for s in (src.get("sources", src) if isinstance(src, dict) else src) if isinstance(s, dict)}
-        miss = [s for s in doc["sources"] if s not in ids]
-        if ids and miss:
-            out.append(("WARN", f"infrastructure.json cites sources missing from sources.json: {miss}"))
-
-    def bad_link(link, ncls):
-        if not isinstance(link, list) or len(link) < 3:
-            return "shape"
-        a, b, c = link[:3]
-        if not all(isinstance(v, int) for v in (a, b, c)):
-            return "types"
-        if not (0 <= a < b < n):
-            return "order/range"
-        if b not in grid.neighbours(a):
-            return "not neighbours"
-        if len(owner) == n and owner[a] < 0 and owner[b] < 0:
-            return "no US land end"
-        if not 0 <= c < ncls:
-            return "class"
-        return None
-
-    for key, ncls in (("roads", len(doc["road_classes"])), ("rail", len(doc.get("rail_tiers") or [0, 1]))):
-        links = doc[key]
-        bad = [(l, why) for l in links if (why := bad_link(l, ncls))]
-        pairs = [tuple(l[:2]) for l in links if isinstance(l, list)]
-        dup = len(pairs) - len(set(pairs))
-        if bad or dup:
-            out.append(("FAIL", f"infrastructure.json {key}: {len(bad)} bad links (e.g. {bad[:2]}), {dup} duplicates"))
-        else:
-            cells = {c for l in links for c in l[:2]}
-            out.append(("PASS", f"infrastructure.json {key}: {len(links)} neighbour links on {len(cells)} hexes"))
-    if any(not (r[3] is None or isinstance(r[3], str)) for r in doc["roads"] if len(r) > 3):
-        out.append(("FAIL", "infrastructure.json roads: route name must be a string or null"))
-
-    def check_sites(key, num_keys):
-        probs = []
-        for s in doc[key]:
-            c = s.get("cell")
-            if not isinstance(c, int) or not 0 <= c < n or (len(owner) == n and owner[c] < 0):
-                probs.append(f"{s.get('id')}: cell {c!r} is not US land")
-                continue
-            if any(s.get(k) is not None and not isinstance(s.get(k), (int, float)) for k in num_keys):
-                probs.append(f"{s.get('id')}: non-numeric value")
-            cx, cy = grid.center(*grid.col_row(c))
-            if not all(isinstance(s.get(k), (int, float)) for k in ("x", "y")) or \
-                    math.dist((cx, cy), (s["x"], s["y"])) > (SITE_RINGS + 1) * world["grid"]["radius"] * 2:
-                probs.append(f"{s.get('id')}: x/y far from its cell")
-            if s.get("county") is not None and county_ids and s["county"] not in county_ids:
-                probs.append(f"{s.get('id')}: unknown county {s['county']}")
-            if s.get("cbsa") is not None and city_ids is not None and s["cbsa"] not in city_ids:
-                probs.append(f"{s.get('id')}: unknown cbsa {s['cbsa']}")
-        ids = [s.get("id") for s in doc[key]]
-        if len(ids) != len(set(ids)):
-            probs.append("duplicate ids")
-        return probs
-
-    for key, nums in (("ports", ("tons", "domestic", "foreign", "imports", "exports", "rank")),
-                      ("airports", ("enplanements", "enplanements_prev", "cargo_lbs"))):
-        probs = check_sites(key, nums)
-        if probs:
-            out.append(("FAIL", f"infrastructure.json {key}: {len(probs)} problems, e.g. {probs[:3]}"))
-        else:
-            metro = sum(1 for s in doc[key] if s.get("cbsa"))
-            out.append(("PASS", f"infrastructure.json {key}: {len(doc[key])} sites, {metro} in a mapped metro"))
-    hubs = Counter(a.get("hub") for a in doc["airports"])
-    out.append(("NOTE", "infrastructure.json airports by hub: " + ", ".join(f"{k or 'cargo-only'} {v}" for k, v in
-                                                                         sorted(hubs.items(), key=lambda kv: str(kv[0])))))
-    size = path.stat().st_size
-    if size > 300_000:
-        out.append(("WARN", f"infrastructure.json is {size / 1e3:.0f} kB (eager files should stay under ~300 kB)"))
-    return out
+        return [("NOTE", "infrastructure.json is missing")]
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        return [("FAIL", f"infrastructure.json is not valid JSON: {exc}")]
+    world = json.loads((web / "world.json").read_text(encoding="utf-8")) if (web / "world.json").exists() else None
+    cities = json.loads((web / "cities.json").read_text(encoding="utf-8")) if (web / "cities.json").exists() else None
+    return validate(doc, world, cities)

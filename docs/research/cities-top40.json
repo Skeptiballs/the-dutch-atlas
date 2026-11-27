@@ -1,0 +1,2228 @@
+{
+ "reference": {
+  "population": "1 Jan 2026, CBS table 70072ned period 2026JJ00 (Totale bevolking)",
+  "gemeente_boundaries": "CBS Gebieden in Nederland 2026 (86247NED)",
+  "retrieved": "2026-11-26",
+  "licence": "CBS StatLine CC BY 4.0"
+ },
+ "rule": "A key is omitted when CBS publishes no value (suppressed/not available) or the figure cannot be computed from published numbers. No nulls, zeros or estimates.",
+ "cities": [
+  {
+   "rank": 1,
+   "cbs_code": "GM0363",
+   "name": "Amsterdam",
+   "province": "Noord-Holland",
+   "corop": "Groot-Amsterdam",
+   "population": 941927,
+   "lat": 52.3731,
+   "lon": 4.8924,
+   "coord_anchor": "Dam square (OSM place=square)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.3,
+     "B-F": 37.5,
+     "J": 66.8,
+     "M": 94.7,
+     "R": 18.9,
+     "total": 732.5,
+     "J+M": 161.5
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 14.2,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 7.9,
+     "from": 873338,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 49.7,
+     "persons_hbo_wo": 377050,
+     "persons_total_known_level": 758610,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 41000,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 575000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 2,
+   "cbs_code": "GM0599",
+   "name": "Rotterdam",
+   "province": "Zuid-Holland",
+   "corop": "Groot-Rijnmond",
+   "population": 673804,
+   "lat": 51.9232,
+   "lon": 4.4785,
+   "coord_anchor": "Stadhuis (town hall), Coolsingel (OSM stop at the town hall)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.2,
+     "B-F": 44.2,
+     "J": 16.7,
+     "M": 36.7,
+     "R": 8.0,
+     "total": 431.6,
+     "J+M": 53.4
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 16.2,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.4,
+     "from": 651631,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 33.4,
+     "persons_hbo_wo": 174570,
+     "persons_total_known_level": 523200,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33100,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 374000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 3,
+   "cbs_code": "GM0518",
+   "name": "'s-Gravenhage",
+   "display_name": "Den Haag",
+   "province": "Zuid-Holland",
+   "corop": "Agglomeratie 's-Gravenhage",
+   "population": 569468,
+   "lat": 52.0793,
+   "lon": 4.3124,
+   "coord_anchor": "Binnenhof (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.9,
+     "B-F": 11.6,
+     "J": 8.8,
+     "M": 24.4,
+     "R": 5.6,
+     "total": 312.5,
+     "J+M": 33.2
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 15.8,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.9,
+     "from": 548320,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 37.0,
+     "persons_hbo_wo": 163240,
+     "persons_total_known_level": 440820,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 35200,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 409000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 4,
+   "cbs_code": "GM0344",
+   "name": "Utrecht",
+   "province": "Utrecht",
+   "corop": "Utrecht",
+   "population": 378121,
+   "lat": 52.0907,
+   "lon": 5.1213,
+   "coord_anchor": "Domtoren (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.2,
+     "B-F": 18.5,
+     "J": 31.0,
+     "M": 31.7,
+     "R": 6.5,
+     "total": 356.6,
+     "J+M": 62.7
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 11.3,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 5.2,
+     "from": 359370,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 55.2,
+     "persons_hbo_wo": 165370,
+     "persons_total_known_level": 299520,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 38500,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 548000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 5,
+   "cbs_code": "GM0772",
+   "name": "Eindhoven",
+   "province": "Noord-Brabant",
+   "corop": "Zuidoost-Noord-Brabant",
+   "population": 249783,
+   "lat": 51.4355,
+   "lon": 5.4802,
+   "coord_anchor": "Stadhuisplein (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.1,
+     "B-F": 31.0,
+     "J": 8.8,
+     "M": 21.1,
+     "R": 2.5,
+     "total": 198.4,
+     "J+M": 29.9
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 16.5,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 6.0,
+     "from": 235691,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 42.8,
+     "persons_hbo_wo": 83690,
+     "persons_total_known_level": 195370,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 36400,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 434000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 6,
+   "cbs_code": "GM0014",
+   "name": "Groningen",
+   "province": "Groningen",
+   "corop": "Overig Groningen",
+   "population": 244427,
+   "lat": 53.2194,
+   "lon": 6.5682,
+   "coord_anchor": "Martinitoren (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.1,
+     "B-F": 11.7,
+     "J": 7.1,
+     "M": 9.2,
+     "R": 2.6,
+     "total": 167.2,
+     "J+M": 16.3
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 15.9,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.8,
+     "from": 233273,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 44.7,
+     "persons_hbo_wo": 89290,
+     "persons_total_known_level": 199590,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 32100,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 346000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 7,
+   "cbs_code": "GM0034",
+   "name": "Almere",
+   "province": "Flevoland",
+   "corop": "Flevoland",
+   "population": 232619,
+   "lat": 52.3715,
+   "lon": 5.2201,
+   "coord_anchor": "Stadhuisplein, Almere Stad (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.1,
+     "B-F": 7.6,
+     "J": 2.6,
+     "M": 4.0,
+     "R": 1.6,
+     "total": 76.9,
+     "J+M": 6.6
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 14.6,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 8.3,
+     "from": 214715,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 30.8,
+     "persons_hbo_wo": 54260,
+     "persons_total_known_level": 176400,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34400,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 429000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 8,
+   "cbs_code": "GM0855",
+   "name": "Tilburg",
+   "province": "Noord-Brabant",
+   "corop": "Midden-Noord-Brabant",
+   "population": 230746,
+   "lat": 51.5572,
+   "lon": 5.0921,
+   "coord_anchor": "Heuvel (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.4,
+     "B-F": 15.3,
+     "J": 2.1,
+     "M": 5.6,
+     "R": 2.2,
+     "total": 141.8,
+     "J+M": 7.7
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 17.9,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.0,
+     "from": 221947,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 33.3,
+     "persons_hbo_wo": 59910,
+     "persons_total_known_level": 180010,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 32400,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 378000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 9,
+   "cbs_code": "GM0758",
+   "name": "Breda",
+   "province": "Noord-Brabant",
+   "corop": "West-Noord-Brabant",
+   "population": 190204,
+   "lat": 51.5884,
+   "lon": 4.7762,
+   "coord_anchor": "Grote Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.8,
+     "B-F": 10.8,
+     "J": 4.2,
+     "M": 8.4,
+     "R": 2.1,
+     "total": 123.4,
+     "J+M": 12.6
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 19.8,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.3,
+     "from": 184126,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 41.3,
+     "persons_hbo_wo": 59370,
+     "persons_total_known_level": 143870,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 37300,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 462000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 10,
+   "cbs_code": "GM0268",
+   "name": "Nijmegen",
+   "province": "Gelderland",
+   "corop": "Arnhem/Nijmegen",
+   "population": 189871,
+   "lat": 51.8474,
+   "lon": 5.8642,
+   "coord_anchor": "Grote Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.1,
+     "B-F": 9.7,
+     "J": 3.3,
+     "M": 6.4,
+     "R": 1.8,
+     "total": 115.4,
+     "J+M": 9.7
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 17.2,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 7.1,
+     "from": 177359,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 46.8,
+     "persons_hbo_wo": 70410,
+     "persons_total_known_level": 150570,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33500,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 426000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 11,
+   "cbs_code": "GM0202",
+   "name": "Arnhem",
+   "province": "Gelderland",
+   "corop": "Arnhem/Nijmegen",
+   "population": 171822,
+   "lat": 51.9787,
+   "lon": 5.9113,
+   "coord_anchor": "Eusebiuskerk (OSM bus stop named after the church)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "J": 2.7,
+     "M": 11.6,
+     "R": 3.6,
+     "total": 115.2,
+     "J+M": 14.3
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 16.6,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 5.8,
+     "from": 162424,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 37.8,
+     "persons_hbo_wo": 50130,
+     "persons_total_known_level": 132550,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33300,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 391000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (suppressed)",
+    "jobs_B-F (suppressed)"
+   ]
+  },
+  {
+   "rank": 12,
+   "cbs_code": "GM0200",
+   "name": "Apeldoorn",
+   "province": "Gelderland",
+   "corop": "Veluwe",
+   "population": 169212,
+   "lat": 52.2153,
+   "lon": 5.964,
+   "coord_anchor": "Marktplein (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.2,
+     "B-F": 12.9,
+     "J": 2.5,
+     "M": 5.6,
+     "R": 2.2,
+     "total": 104.7,
+     "J+M": 8.1
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 22.9,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 2.7,
+     "from": 164781,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 30.3,
+     "persons_hbo_wo": 37980,
+     "persons_total_known_level": 125220,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34500,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 435000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 13,
+   "cbs_code": "GM0392",
+   "name": "Haarlem",
+   "province": "Noord-Holland",
+   "corop": "Agglomeratie Haarlem",
+   "population": 168898,
+   "lat": 52.3814,
+   "lon": 4.6361,
+   "coord_anchor": "Grote Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 5.8,
+     "J": 2.5,
+     "M": 5.9,
+     "R": 1.7,
+     "total": 70.5,
+     "J+M": 8.4
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 17.9,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.9,
+     "from": 162543,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 45.1,
+     "persons_hbo_wo": 57240,
+     "persons_total_known_level": 126980,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 39300,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 548000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 14,
+   "cbs_code": "GM0394",
+   "name": "Haarlemmermeer",
+   "province": "Noord-Holland",
+   "corop": "Groot-Amsterdam",
+   "population": 166978,
+   "lat": 52.3003,
+   "lon": 4.6961,
+   "coord_anchor": "Raadhuisplein, Hoofddorp (OSM); seat of the gemeente",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.9,
+     "B-F": 19.2,
+     "J": 7.2,
+     "M": 12.2,
+     "R": 2.9,
+     "total": 181.6,
+     "J+M": 19.4
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 18.3,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 5.8,
+     "from": 157789,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 33.3,
+     "persons_hbo_wo": 41420,
+     "persons_total_known_level": 124400,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 38200,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 542000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 15,
+   "cbs_code": "GM0479",
+   "name": "Zaanstad",
+   "province": "Noord-Holland",
+   "corop": "Zaanstreek",
+   "population": 165201,
+   "lat": 52.4379,
+   "lon": 4.8141,
+   "coord_anchor": "Stadhuisplein, Zaandam (OSM); Zaandam is the seat of the gemeente",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.1,
+     "B-F": 10.5,
+     "J": 0.6,
+     "M": 3.1,
+     "R": 1.0,
+     "total": 61.3,
+     "J+M": 3.7
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 18.8,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 5.3,
+     "from": 156901,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 27.8,
+     "persons_hbo_wo": 33780,
+     "persons_total_known_level": 121640,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33100,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 420000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 16,
+   "cbs_code": "GM0307",
+   "name": "Amersfoort",
+   "province": "Utrecht",
+   "corop": "Utrecht",
+   "population": 163764,
+   "lat": 52.1552,
+   "lon": 5.3872,
+   "coord_anchor": "Onze Lieve Vrouwetoren (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 9.3,
+     "J": 7.7,
+     "M": 9.3,
+     "R": 2.3,
+     "total": 97.5,
+     "J+M": 17.0
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 17.1,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.0,
+     "from": 157462,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 43.6,
+     "persons_hbo_wo": 53920,
+     "persons_total_known_level": 123740,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 37700,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 504000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 17,
+   "cbs_code": "GM0153",
+   "name": "Enschede",
+   "province": "Overijssel",
+   "corop": "Twente",
+   "population": 162683,
+   "lat": 52.2206,
+   "lon": 6.8955,
+   "coord_anchor": "Oude Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.1,
+     "B-F": 9.0,
+     "J": 4.6,
+     "M": 5.5,
+     "R": 1.7,
+     "total": 90.2,
+     "J+M": 10.1
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 19.0,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 1.8,
+     "from": 159732,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 30.8,
+     "persons_hbo_wo": 38720,
+     "persons_total_known_level": 125910,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 29800,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 332000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 18,
+   "cbs_code": "GM0796",
+   "name": "'s-Hertogenbosch",
+   "province": "Noord-Brabant",
+   "corop": "Noordoost-Noord-Brabant",
+   "population": 162295,
+   "lat": 51.6891,
+   "lon": 5.3039,
+   "coord_anchor": "Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.3,
+     "B-F": 16.6,
+     "J": 8.1,
+     "M": 9.5,
+     "R": 1.7,
+     "total": 123.3,
+     "J+M": 17.6
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 20.0,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.4,
+     "from": 155490,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 40.6,
+     "persons_hbo_wo": 50250,
+     "persons_total_known_level": 123900,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 37600,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 464000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 19,
+   "cbs_code": "GM0193",
+   "name": "Zwolle",
+   "province": "Overijssel",
+   "corop": "Noord-Overijssel",
+   "population": 134147,
+   "lat": 52.5122,
+   "lon": 6.0927,
+   "coord_anchor": "Grote Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 14.0,
+     "J": 2.9,
+     "M": 7.0,
+     "R": 1.4,
+     "total": 115.3,
+     "J+M": 9.9
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 17.7,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.3,
+     "from": 129840,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 40.4,
+     "persons_hbo_wo": 40990,
+     "persons_total_known_level": 101410,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34400,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 420000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 20,
+   "cbs_code": "GM0637",
+   "name": "Zoetermeer",
+   "province": "Zuid-Holland",
+   "corop": "Agglomeratie 's-Gravenhage",
+   "population": 130836,
+   "lat": 52.0611,
+   "lon": 4.4932,
+   "coord_anchor": "Stadhuisplein (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 5.9,
+     "J": 2.6,
+     "M": 3.8,
+     "R": 1.4,
+     "total": 56.9,
+     "J+M": 6.4
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 21.6,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.4,
+     "from": 125267,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 30.7,
+     "persons_hbo_wo": 29640,
+     "persons_total_known_level": 96400,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34700,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 424000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 21,
+   "cbs_code": "GM0546",
+   "name": "Leiden",
+   "province": "Zuid-Holland",
+   "corop": "Agglomeratie Leiden en Bollenstreek",
+   "population": 130328,
+   "lat": 52.159,
+   "lon": 4.4924,
+   "coord_anchor": "De Burcht (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 8.7,
+     "J": 2.0,
+     "M": 6.4,
+     "R": 1.7,
+     "total": 78.7,
+     "J+M": 8.4
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 16.8,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 5.0,
+     "from": 124093,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 49.8,
+     "persons_hbo_wo": 52970,
+     "persons_total_known_level": 106380,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 36400,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 455000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 22,
+   "cbs_code": "GM0080",
+   "name": "Leeuwarden",
+   "province": "Fryslân",
+   "corop": "Noord-Friesland",
+   "population": 130162,
+   "lat": 53.203,
+   "lon": 5.7897,
+   "coord_anchor": "Oldehove (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.3,
+     "B-F": 7.7,
+     "J": 1.5,
+     "M": 3.5,
+     "R": 1.4,
+     "total": 75.9,
+     "J+M": 5.0
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 20.2,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.6,
+     "from": 124481,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 32.4,
+     "persons_hbo_wo": 32280,
+     "persons_total_known_level": 99640,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 30800,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 282000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 23,
+   "cbs_code": "GM0935",
+   "name": "Maastricht",
+   "province": "Limburg",
+   "corop": "Zuid-Limburg",
+   "population": 126026,
+   "lat": 50.8515,
+   "lon": 5.6907,
+   "coord_anchor": "Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 8.0,
+     "J": 2.7,
+     "M": 4.3,
+     "R": 1.3,
+     "total": 81.4,
+     "J+M": 7.0
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 22.6,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.8,
+     "from": 120227,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 35.9,
+     "persons_hbo_wo": 35780,
+     "persons_total_known_level": 99730,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 32900,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 346000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 24,
+   "cbs_code": "GM0228",
+   "name": "Ede",
+   "province": "Gelderland",
+   "corop": "Veluwe",
+   "population": 125331,
+   "lat": 52.0457,
+   "lon": 5.6752,
+   "coord_anchor": "Raadhuis Ede, Bergstraat (OSM townhall)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.8,
+     "B-F": 10.2,
+     "J": 2.3,
+     "M": 4.7,
+     "R": 0.9,
+     "total": 62.6,
+     "J+M": 7.0
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 20.0,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 5.7,
+     "from": 118530,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 32.5,
+     "persons_hbo_wo": 29580,
+     "persons_total_known_level": 90900,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33600,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 486000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 25,
+   "cbs_code": "GM0505",
+   "name": "Dordrecht",
+   "province": "Zuid-Holland",
+   "corop": "Zuidoost-Zuid-Holland",
+   "population": 122991,
+   "lat": 51.8142,
+   "lon": 4.6607,
+   "coord_anchor": "Grote of Onze-Lieve-Vrouwekerk (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 8.8,
+     "J": 1.3,
+     "M": 2.9,
+     "R": 0.7,
+     "total": 61.8,
+     "J+M": 4.2
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 20.6,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.3,
+     "from": 119115,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 28.3,
+     "persons_hbo_wo": 26200,
+     "persons_total_known_level": 92560,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33900,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 369000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 26,
+   "cbs_code": "GM1783",
+   "name": "Westland",
+   "province": "Zuid-Holland",
+   "corop": "Delft en Westland",
+   "population": 118874,
+   "lat": 51.9925,
+   "lon": 4.2045,
+   "coord_anchor": "Markt, Naaldwijk (OSM hit on the Markt); Naaldwijk is the seat of the gemeente",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 8.7,
+     "B-F": 9.8,
+     "J": 0.9,
+     "M": 4.0,
+     "R": 0.8,
+     "total": 78.9,
+     "J+M": 4.9
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 20.7,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 6.7,
+     "from": 111382,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 25.4,
+     "persons_hbo_wo": 21910,
+     "persons_total_known_level": 86260,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34300,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 514000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 27,
+   "cbs_code": "GM0484",
+   "name": "Alphen aan den Rijn",
+   "province": "Zuid-Holland",
+   "corop": "Oost-Zuid-Holland",
+   "population": 117284,
+   "lat": 52.1292,
+   "lon": 4.6598,
+   "coord_anchor": "Stadhuisplein (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 1.6,
+     "B-F": 6.0,
+     "J": 1.3,
+     "M": 3.8,
+     "R": 0.7,
+     "total": 44.8,
+     "J+M": 5.1
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 20.8,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.2,
+     "from": 112587,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 32.1,
+     "persons_hbo_wo": 27680,
+     "persons_total_known_level": 86180,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 36000,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 448000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 28,
+   "cbs_code": "GM0361",
+   "name": "Alkmaar",
+   "province": "Noord-Holland",
+   "corop": "Alkmaar en omgeving",
+   "population": 113196,
+   "lat": 52.6317,
+   "lon": 4.7503,
+   "coord_anchor": "Waagplein (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.2,
+     "B-F": 7.9,
+     "J": 2.0,
+     "M": 3.6,
+     "R": 1.8,
+     "total": 62.7,
+     "J+M": 5.6
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 21.7,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.0,
+     "from": 109896,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 33.4,
+     "persons_hbo_wo": 28400,
+     "persons_total_known_level": 85090,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34700,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 419000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 29,
+   "cbs_code": "GM0503",
+   "name": "Delft",
+   "province": "Zuid-Holland",
+   "corop": "Delft en Westland",
+   "population": 110089,
+   "lat": 52.0117,
+   "lon": 4.3592,
+   "coord_anchor": "Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 6.9,
+     "J": 5.1,
+     "M": 9.0,
+     "R": 1.1,
+     "total": 64.9,
+     "J+M": 14.1
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 16.8,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 6.3,
+     "from": 103581,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 48.1,
+     "persons_hbo_wo": 42700,
+     "persons_total_known_level": 88710,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33200,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 393000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 30,
+   "cbs_code": "GM0114",
+   "name": "Emmen",
+   "province": "Drenthe",
+   "corop": "Zuidoost-Drenthe",
+   "population": 109881,
+   "lat": 52.7853,
+   "lon": 6.8934,
+   "coord_anchor": "Marktplein, Emmen (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.9,
+     "B-F": 9.5,
+     "J": 0.6,
+     "M": 2.3,
+     "R": 0.9,
+     "total": 47.7,
+     "J+M": 2.9
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 24.9,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 2.7,
+     "from": 107024,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 19.0,
+     "persons_hbo_wo": 15590,
+     "persons_total_known_level": 82100,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 30700,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 292000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 31,
+   "cbs_code": "GM0150",
+   "name": "Deventer",
+   "province": "Overijssel",
+   "corop": "Zuidwest-Overijssel",
+   "population": 105111,
+   "lat": 52.2525,
+   "lon": 6.1605,
+   "coord_anchor": "Brink (OSM place=square)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.2,
+     "B-F": 6.8,
+     "J": 2.8,
+     "M": 5.6,
+     "R": 1.1,
+     "total": 53.3,
+     "J+M": 8.4
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 19.9,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.8,
+     "from": 101236,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 34.6,
+     "persons_hbo_wo": 27390,
+     "persons_total_known_level": 79240,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33300,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 401000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 32,
+   "cbs_code": "GM0983",
+   "name": "Venlo",
+   "province": "Limburg",
+   "corop": "Noord-Limburg",
+   "population": 104195,
+   "lat": 51.3704,
+   "lon": 6.169,
+   "coord_anchor": "Stadhuis, Markt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.9,
+     "B-F": 10.9,
+     "J": 0.7,
+     "M": 2.4,
+     "R": 1.1,
+     "total": 66.4,
+     "J+M": 3.1
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 23.8,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 2.2,
+     "from": 101988,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 25.6,
+     "persons_hbo_wo": 20120,
+     "persons_total_known_level": 78690,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 31100,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 349000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 33,
+   "cbs_code": "GM0794",
+   "name": "Helmond",
+   "province": "Noord-Brabant",
+   "corop": "Zuidoost-Noord-Brabant",
+   "population": 96860,
+   "lat": 51.4771,
+   "lon": 5.6533,
+   "coord_anchor": "Kasteel Helmond (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.2,
+     "B-F": 8.2,
+     "J": 0.6,
+     "M": 2.4,
+     "R": 0.4,
+     "total": 41.3,
+     "J+M": 3.0
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 18.9,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 4.6,
+     "from": 92627,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 26.4,
+     "persons_hbo_wo": 19460,
+     "persons_total_known_level": 73760,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 32600,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 392000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 34,
+   "cbs_code": "GM0439",
+   "name": "Purmerend",
+   "province": "Noord-Holland",
+   "corop": "Groot-Amsterdam",
+   "population": 96182,
+   "lat": 52.5084,
+   "lon": 4.9498,
+   "coord_anchor": "Koemarkt (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.2,
+     "B-F": 3.3,
+     "J": 0.4,
+     "M": 1.4,
+     "R": 0.6,
+     "total": 28.3,
+     "J+M": 1.8
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 22.0,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "share_higher_education_pct": {
+     "value": 27.8,
+     "persons_hbo_wo": 19920,
+     "persons_total_known_level": 71780,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34600,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 447000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "population_change_5y_pct"
+   ]
+  },
+  {
+   "rank": 35,
+   "cbs_code": "GM0362",
+   "name": "Amstelveen",
+   "province": "Noord-Holland",
+   "corop": "Groot-Amsterdam",
+   "population": 95840,
+   "lat": 52.3033,
+   "lon": 4.8602,
+   "coord_anchor": "Stadshart (OSM retail area)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.1,
+     "B-F": 1.9,
+     "J": 2.6,
+     "M": 9.4,
+     "R": 1.0,
+     "total": 52.7,
+     "J+M": 12.0
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 19.6,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 5.5,
+     "from": 90829,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 47.1,
+     "persons_hbo_wo": 33030,
+     "persons_total_known_level": 70170,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 44400,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 615000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 36,
+   "cbs_code": "GM0828",
+   "name": "Oss",
+   "province": "Noord-Brabant",
+   "corop": "Noordoost-Noord-Brabant",
+   "population": 95549,
+   "lat": 51.7693,
+   "lon": 5.5251,
+   "coord_anchor": "Heuvel (OSM)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.3,
+     "B-F": 12.6,
+     "J": 0.4,
+     "M": 2.1,
+     "R": 0.6,
+     "total": 44.4,
+     "J+M": 2.5
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 21.7,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.3,
+     "from": 92526,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 27.1,
+     "persons_hbo_wo": 19590,
+     "persons_total_known_level": 72220,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33900,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 430000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  },
+  {
+   "rank": 37,
+   "cbs_code": "GM0402",
+   "name": "Hilversum",
+   "province": "Noord-Holland",
+   "corop": "Het Gooi en Vechtstreek",
+   "population": 94595,
+   "lat": 52.2241,
+   "lon": 5.1719,
+   "coord_anchor": "Kerkbrink (OSM place=square)",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 2.4,
+     "J": 10.8,
+     "M": 4.3,
+     "R": 1.1,
+     "total": 53.8,
+     "J+M": 15.1
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 19.2,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.7,
+     "from": 91235,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 42.3,
+     "persons_hbo_wo": 29510,
+     "persons_total_known_level": 69810,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 39700,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 511000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 38,
+   "cbs_code": "GM1982",
+   "name": "Land van Cuijk",
+   "province": "Noord-Brabant",
+   "corop": "Noordoost-Noord-Brabant",
+   "population": 93645,
+   "lat": 51.7265,
+   "lon": 5.8823,
+   "coord_anchor": "Markt, Cuijk (OSM); Cuijk is the seat of the gemeente",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 1.5,
+     "B-F": 9.9,
+     "J": 0.4,
+     "M": 2.7,
+     "R": 0.7,
+     "total": 40.7,
+     "J+M": 3.1
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 25.1,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "share_higher_education_pct": {
+     "value": 28.0,
+     "persons_hbo_wo": 19490,
+     "persons_total_known_level": 69510,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 34100,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 426000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "population_change_5y_pct"
+   ]
+  },
+  {
+   "rank": 39,
+   "cbs_code": "GM1883",
+   "name": "Sittard-Geleen",
+   "province": "Limburg",
+   "corop": "Zuid-Limburg",
+   "population": 92461,
+   "lat": 50.9979,
+   "lon": 5.8706,
+   "coord_anchor": "Markt, Sittard (OSM); Sittard is the seat of the gemeente",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "B-F": 10.8,
+     "J": 0.9,
+     "M": 3.7,
+     "R": 0.6,
+     "total": 52.0,
+     "J+M": 4.6
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 26.7,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 0.8,
+     "from": 91743,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 29.6,
+     "persons_hbo_wo": 20720,
+     "persons_total_known_level": 70000,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 33700,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 299000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   },
+   "omitted": [
+    "jobs_A (published as 0.0 = under rounding threshold)"
+   ]
+  },
+  {
+   "rank": 40,
+   "cbs_code": "GM1963",
+   "name": "Hoeksche Waard",
+   "province": "Zuid-Holland",
+   "corop": "Groot-Rijnmond",
+   "population": 91445,
+   "lat": 51.8269,
+   "lon": 4.4113,
+   "coord_anchor": "Marktplein, Oud-Beijerland (OSM); Oud-Beijerland is the seat of the gemeente",
+   "jobs_x1000_dec2025": {
+    "values": {
+     "A": 0.6,
+     "B-F": 7.2,
+     "J": 0.4,
+     "M": 2.1,
+     "R": 0.5,
+     "total": 32.8,
+     "J+M": 2.5
+    },
+    "table": "83582NED",
+    "period": "2025JJ00 (december 2025, provisional)",
+    "unit": "employee jobs x 1,000 as published (1 decimal)"
+   },
+   "metrics": {
+    "share_65plus_pct": {
+     "value": 24.2,
+     "table": "70072ned",
+     "period": "2026JJ00 (1 Jan 2026)"
+    },
+    "population_change_5y_pct": {
+     "value": 3.9,
+     "from": 88047,
+     "table": "70072ned",
+     "period": "2021JJ00 to 2026JJ00 (1 Jan)"
+    },
+    "share_higher_education_pct": {
+     "value": 28.2,
+     "persons_hbo_wo": 18640,
+     "persons_total_known_level": 66120,
+     "table": "86232NED",
+     "period": "2024"
+    },
+    "avg_income_per_inhabitant_eur": {
+     "value": 36500,
+     "table": "85984NED",
+     "period": "KWB 2024 edition (income year not stated in metadata)"
+    },
+    "avg_woz_home_value_eur": {
+     "value": 436000,
+     "table": "70072ned",
+     "period": "2026JJ00 (valuation date 1 Jan 2025; provisional)"
+    }
+   }
+  }
+ ]
+}

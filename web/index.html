@@ -3,56 +3,59 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>usaciv — the United States as a strategy game</title>
-  <meta name="description" content="The real United States drawn like a 4X strategy map: hex terrain, cities with yields, lenses and resources, all from public data.">
-  <meta name="theme-color" content="#131e2a">
+  <title>The Dutch Atlas (work in progress)</title>
+  <meta name="description" content="The real Netherlands as a hex strategy map, drawn like a Golden Age atlas: real coast, rivers, waters, provinces and heights, all from public data.">
+  <meta name="theme-color" content="#efe3c3">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='31' fill='%23120d06'/%3E%3Ccircle cx='32' cy='32' r='29' fill='%23c9a45c'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%232a4d8f'/%3E%3Cpath fill='%23f8f0d8' d='M32 14l4.9 11.3 12.2 1.1-9.3 8.1 2.8 12-10.6-6.4-10.6 6.4 2.8-12-9.3-8.1 12.2-1.1z'/%3E%3C/svg%3E">
-  <!-- Social cards. Crawlers need absolute URLs: if you host your own copy, change https://karpathy.ai/usaciv/ to its address
-       (og:url, og:image, twitter:image, canonical). og-image.png is a 1200x630 render of the home view. -->
-  <link rel="canonical" href="https://karpathy.ai/usaciv/">
+  <!-- Social cards. Crawlers need absolute URLs: once the site has a host (PLAN D4), add canonical, og:url and an
+       absolute og:image (a 1200x630 render of the home view). -->
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="usaciv">
-  <meta property="og:title" content="The United States as a strategy-game map">
-  <meta property="og:description" content="The real U.S. economy drawn like a 4X strategy map: hex terrain, cities with yields, lenses and resources, all from public data (Census ACS, BEA, NOAA, USGS, EIA).">
-  <meta property="og:url" content="https://karpathy.ai/usaciv/">
-  <meta property="og:image" content="https://karpathy.ai/usaciv/og-image.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Hex map of the contiguous United States with city banners, in the style of a strategy game">
+  <meta property="og:site_name" content="The Dutch Atlas">
+  <meta property="og:title" content="The Netherlands as a strategy-game map">
+  <meta property="og:description" content="The real Netherlands drawn as a hex strategy map in the style of a Golden Age atlas: the 40 largest cities with their yields, the 12 provinces, land, water and heights, all from public data.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="The United States as a strategy-game map">
-  <meta name="twitter:description" content="The real U.S. economy drawn like a 4X strategy map, from public data.">
-  <meta name="twitter:image" content="https://karpathy.ai/usaciv/og-image.png">
-  <meta name="twitter:image:alt" content="Hex map of the contiguous United States with city banners, in the style of a strategy game">
+  <meta name="twitter:title" content="The Netherlands as a strategy-game map">
+  <meta name="twitter:description" content="The real Netherlands as a hex strategy map, drawn like a Golden Age atlas, from public data.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <header id="topbar">
-    <div class="brand" title="United States"><span class="brand-emblem" aria-hidden="true">★</span><span class="brand-text">United States</span></div>
+    <div class="brand" title="The Dutch Atlas"><span class="brand-emblem" aria-hidden="true">DA</span><span class="brand-text">The Dutch Atlas</span></div>
     <div id="yields" class="yields" aria-label="National yields"></div>
     <div class="spacer"></div>
     <div class="search" role="search">
       <span class="search-ic" aria-hidden="true"></span>
-      <input id="search-input" type="search" placeholder="Search cities &amp; states" autocomplete="off" spellcheck="false"
-        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-label="Search cities and states (/ or Ctrl K)">
+      <input id="search-input" type="search" placeholder="Search cities &amp; provinces" autocomplete="off" spellcheck="false"
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-label="Search cities, provinces and gemeenten (/ or Ctrl K)">
       <kbd class="search-kbd" aria-hidden="true">/</kbd>
     </div>
     <div id="turn" class="turn"></div>
+    <span id="map-title" class="map-title">Kaart der Nederlanden</span>
     <div class="tb-buttons">
+      <button id="btn-motion" class="btn" aria-pressed="true" title="Motion: breathing shorelines"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 5c2-1.8 4 1.8 6.5 0s4.5-1.8 6.5 0M1.5 8.6c2-1.8 4 1.8 6.5 0s4.5-1.8 6.5 0M1.5 12.2c2-1.8 4 1.8 6.5 0s4.5-1.8 6.5 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="lbl">Motion</span></button>
       <button id="btn-share" class="btn" aria-haspopup="dialog" aria-expanded="false" aria-label="Share this view" title="Share: copy a link or download an image"></button>
       <button id="btn-help" class="btn btn-icon" aria-label="Keyboard and mouse help" title="Help (?)"></button>
       <button id="btn-pedia" class="btn" aria-label="Open the Almanac" title="What every number means and where it comes from"></button>
     </div>
   </header>
 
-  <canvas id="map" role="img" aria-label="Hex map of the contiguous United States"></canvas>
+  <canvas id="map" role="img" aria-label="Hex map of the Netherlands"></canvas>
+  <canvas id="map-motion" class="map-layer" aria-hidden="true"></canvas>
+  <canvas id="map-banners" class="map-layer" aria-hidden="true"></canvas>
+  <div id="map-vignette" aria-hidden="true"></div>
+  <canvas id="map-frame" class="map-layer" aria-hidden="true"></canvas>
+  <div id="orn" aria-hidden="true"><svg id="compass" width="76" height="86" viewBox="-38 -46 76 86"></svg><svg id="scalebar" width="130" height="22"></svg></div>
 
   <div id="tooltip" class="tooltip" hidden></div>
+  <div id="hint" class="hint" role="note" hidden></div>
   <aside id="city-panel" class="panel" hidden role="region" aria-label="Details"></aside>
 
+  <div id="legend" class="panel legend" hidden role="group" aria-label="Lens legend"></div>
   <div id="lens-area">
-    <div id="lens-picker" class="panel lens-picker" hidden role="dialog" aria-label="Choose a lens"></div>
-    <div id="legend" class="panel legend" hidden role="group" aria-label="Lens legend"></div>
+    <div id="lens-picker" class="panel lens-picker" hidden role="dialog" aria-label="All lenses"></div>
     <div id="lens-dock" class="panel lens-dock" role="toolbar" aria-label="Map lenses">
       <button id="btn-res" class="lens-btn res-toggle" aria-pressed="true" aria-label="Resources on tiles (R)" title="Show or hide resources on tiles (R)" hidden></button>
       <div id="lens-quick" class="lens-quick"></div>

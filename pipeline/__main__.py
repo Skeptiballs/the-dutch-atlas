@@ -10,7 +10,7 @@
   list                   show sources and builders
   serve                  serve web/ on http://127.0.0.1:8765
   package                build usaciv.zip: the site to upload, with the source code inside
-                         as usaciv-source.zip
+                         as usaciv-source.zip (still the upstream name)
 
 --offline: never touch the network. core.fetch.OFFLINE is set, so download() of a
 cached file is a no-op and of a missing one (or any url_exists()) raises OfflineError,
@@ -33,6 +33,7 @@ from types import ModuleType
 
 from .build import BUILDERS
 from .core import fetch
+from .core.console import utf8_console
 from .core.paths import INTERIM, WEB, WEB_DATA
 from .core.store import save_interim
 from .sources import BY_ID, SOURCES
@@ -47,6 +48,18 @@ def _pick(names, registry, kind):
     return names
 
 
+def _ensure_fetch_needs(sid):
+    """A source that lists `fetch_needs` decides what to download from another source's processed data (the dune probes
+    of top10nl_terrein are placed on the land-cover lattice of nbbg): make sure those interims exist first."""
+    needs = getattr(BY_ID[sid], "fetch_needs", ())
+    for need in needs if isinstance(needs, (tuple, list)) else ():
+        if not (INTERIM / f"{need}.json").exists():
+            print(f"[fetch] {sid} needs the processed {need}")
+            if not fetch.OFFLINE:
+                BY_ID[need].fetch()
+            cmd_process([need])
+
+
 def cmd_fetch(names, force=False):
     if fetch.OFFLINE and force:
         sys.exit("--force re-downloads, which --offline forbids")
@@ -54,6 +67,7 @@ def cmd_fetch(names, force=False):
     for sid in _pick(names, BY_ID, "source"):
         print(f"[fetch] {sid}{' (--offline: checking the cache)' if fetch.OFFLINE else ''}")
         if not fetch.OFFLINE:
+            _ensure_fetch_needs(sid)
             BY_ID[sid].fetch(force=force)
             continue
         try:
@@ -111,7 +125,7 @@ def helper_files(module_file: Path, seen: set[Path] | None = None) -> set[Path]:
     if module_file in seen or not module_file.exists():
         return seen
     seen.add(module_file)
-    for node in ast.walk(ast.parse(module_file.read_text())):
+    for node in ast.walk(ast.parse(module_file.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ImportFrom) and node.level == 1:
             names = [node.module] if node.module else [a.name for a in node.names]
             for n in names:
@@ -175,6 +189,7 @@ def main(argv=None):
     p.add_argument("--offline", action="store_true", help="use cached downloads only; never touch the network")
     p.add_argument("--port", type=int, default=8765)
     a = p.parse_args(argv)
+    utf8_console()
     fetch.OFFLINE = a.offline
     if a.command == "fetch":
         cmd_fetch(a.names, a.force)
